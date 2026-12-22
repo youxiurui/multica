@@ -1,0 +1,142 @@
+name: Youxiurui Multica images
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_PREFIX: ghcr.io/youxiurui/multica
+  BUILD_VERSION: main-${{ github.run_id }}
+  IMAGE_TAG: main-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  build:
+    if: github.repository == 'youxiurui/multica' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, web, collab]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - service: backend
+            file: Dockerfile
+            args: |
+              VERSION=main-${{ github.run_id }}
+              COMMIT=${{ github.sha }}
+          - service: web
+            file: Dockerfile.web
+            args: |
+              REMOTE_API_URL=http://backend:8080
+              NEXT_PUBLIC_APP_VERSION=main-${{ github.run_id }}
+          - service: collab
+            file: Dockerfile.collab
+            args: ""
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      IMAGE: ghcr.io/youxiurui/multica-${{ matrix.service }}
+      PART: ${{ matrix.service }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          build-args: ${{ matrix.args }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/youxiurui/multica
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.BUILD_VERSION }}
+          cache-from: type=gha,scope=youxiurui-${{ env.PART }}
+          cache-to: type=gha,mode=max,scope=youxiurui-${{ env.PART }},ignore-error=true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Save digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$DIGEST" > "$RUNNER_TEMP/$PART.digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-${{ env.PART }}
+          path: ${{ runner.temp }}/${{ env.PART }}.digest
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: youxiurui-multica-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: image-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify the three versioned images
+        shell: bash
+        run: |
+          set -euo pipefail
+          for service in backend web collab; do
+            image="$IMAGE_PREFIX-$service"
+            sources=()
+            for arch in amd64 arm64; do
+              digest=$(cat "digests/$service-$arch.digest")
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              sources+=("$image@$digest")
+            done
+            docker buildx imagetools create -t "$image:$IMAGE_TAG" "${sources[@]}"
+            docker buildx imagetools inspect "$image:$IMAGE_TAG" --raw |
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | unique == ["amd64","arm64"]'
+          done
+          echo "MULTICA_IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      # GHCR updates tags one at a time. Deploy the fixed IMAGE_TAG above.
+      - name: Update main aliases only for the current branch head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo "Newer commit on main. Skipping alias changes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for service in web collab backend; do
+            image="$IMAGE_PREFIX-$service"
+            docker buildx imagetools create -t "$image:main" "$image:$IMAGE_TAG"
+          done
