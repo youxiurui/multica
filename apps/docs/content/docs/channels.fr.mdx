@@ -107,6 +107,10 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
+En privé, la personne qui a installé le bot et peut consulter les détails des outils voit par défaut de courtes explications, les commandes courantes et des statistiques de résultat. La sortie brute reste masquée. Avec une URL HTTPS, la réponse contient un lien vers la conversation complète. `MULTICA_WECOM_PROGRESS_MODE=detailed` · `compact` (rétablir la vue initiale)
+
+Dans la conversation privée WeCom liée, la personne qui a installé le robot peut envoyer `/stop` pour arrêter l’exécution en cours. Les messages en attente et les modifications restent en place. Après la mise à jour du serveur et du daemon, répondez aux demandes d’autorisation et questions structurées de Codex sous cinq minutes avec `/approve CODE`, `/deny CODE` ou `/answer CODE NUMÉRO_OU_RÉPONSE`. Le code est à usage unique. Le bac à sable peut déjà autoriser certaines actions. Ne partagez aucun secret. Une seule instance conserve les demandes en mémoire. Elles expirent sans autorisation au redémarrage ou à la fin du délai.
+
 Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
 
 WeCom ne peut envoyer ses réponses que par le WebSocket détenu par un processus. Ce qu'il advient d'une réponse produite sur une autre réplique dépend du mode du relais temps réel :

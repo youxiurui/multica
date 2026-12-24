@@ -175,6 +175,10 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "wecom replier: new-chat confirmation failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeControlReply:
+		if err := r.post(ctx, inst, msg, res.ControlReply); err != nil {
+			r.logger.WarnContext(ctx, "wecom replier: control reply failed", "error", err)
+		}
 	case engine.OutcomeHelp:
 		if err := r.post(ctx, inst, msg, c.Help); err != nil {
 			r.logger.WarnContext(ctx, "wecom replier: help reply failed",

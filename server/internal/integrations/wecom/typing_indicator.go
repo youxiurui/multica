@@ -254,6 +254,7 @@ func (m *TypingIndicatorManager) OnIngested(ctx context.Context, inst engine.Res
 		// round asks from scratch (levelFor).
 		Level: m.levelFor(ctx, inst, msg),
 	}
+	h.chatLink = progressChatLink(ctx, m.tasks, h, inst.WorkspaceID, sessionID)
 	seq, verdict := m.streams.open(sessionID, h)
 	if verdict != roundOpened {
 		// roundJoined — a round is already on screen waiting for the run that
@@ -1168,6 +1169,9 @@ func (m *TypingIndicatorManager) fireGuard(ctx context.Context, sessionID pgtype
 // handle, captured at ingest, because by now the binding row may point at a
 // different chat.
 func (m *TypingIndicatorManager) writeClosing(ctx context.Context, sessionID pgtype.UUID, h streamHandle, text, why string) {
+	if h.chatLink != "" {
+		text += "\n\n" + h.chatLink
+	}
 	// The bubble was painted while the installation was live. Whether it may
 	// still be written is asked of each frame, the seal's and the fallback's.
 	ctx = guardReply(ctx, m.deliveries, h.InstallationID)

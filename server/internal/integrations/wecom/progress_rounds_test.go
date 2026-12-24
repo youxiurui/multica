@@ -204,7 +204,7 @@ func (p *progressRig) report(t *testing.T, taskName string, msg protocol.TaskMes
 	t.Helper()
 	id := taskUUID(t, taskName)
 	msg.TaskID = id
-	msg.Seq = int(p.q.transcript.file(t, id, msg.Type, msg.Tool, msg.Content, msg.Input))
+	msg.Seq = int(p.q.transcript.file(t, id, msg.Type, msg.Tool, msg.Content, msg.Input, msg.Output))
 	p.bus.Publish(events.Event{Type: protocol.EventTaskMessage, TaskID: id, Payload: msg})
 	waitProgress(t, p.typing)
 }

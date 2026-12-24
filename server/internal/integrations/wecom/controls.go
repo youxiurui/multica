@@ -1,0 +1,297 @@
+package wecom
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+var errInteraction = errors.New("wecom: unavailable task interaction")
+
+// A rotated binding, a retry, or a different sender cannot inherit a decision.
+type controlScope struct {
+	installation, workspace, agent, user, binding, session, task, runtime pgtype.UUID
+	chat, sender                                                          string
+	revision                                                              int64
+	attempt                                                               int32
+}
+
+type pendingControl struct {
+	scope    controlScope
+	token    string
+	question bool
+	options  int
+	expires  time.Time
+	decision protocol.TaskDecision
+}
+
+// Controls is shared by the inbound router and the daemon endpoint on a
+// single backend. Losing this process loses pending requests, never grants.
+type Controls struct {
+	store   *Store
+	tasks   *service.TaskService
+	replier *OutboundReplier
+	mu      sync.Mutex
+	pending map[string]*pendingControl
+}
+
+func NewControls(store *Store, tasks *service.TaskService, replier *OutboundReplier) *Controls {
+	return &Controls{store: store, tasks: tasks, replier: replier, pending: make(map[string]*pendingControl)}
+}
+
+func (c *Controls) current(ctx context.Context, inst engine.ResolvedInstallation, sender, chat string) (controlScope, error) {
+	q := c.store.Queries
+	b, err := q.GetChannelChatSessionBinding(ctx, db.GetChannelChatSessionBindingParams{InstallationID: inst.ID, ChannelChatID: chat})
+	if err != nil || b.ChatType != "p2p" || b.ChannelType != channelTypeWecom || !b.ID.Valid {
+		return controlScope{}, errInteraction
+	}
+	cs, err := q.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{ID: b.ChatSessionID, WorkspaceID: inst.WorkspaceID})
+	if err != nil || cs.CreatorID != inst.InstallerUserID || cs.AgentID != inst.AgentID {
+		return controlScope{}, errInteraction
+	}
+	rows, err := q.ListPendingChatTasksForSession(ctx, cs.ID)
+	if err != nil || len(rows) == 0 {
+		return controlScope{}, errInteraction
+	}
+	// Only the visible head can be interrupted. Never search past a web run
+	// or cancel queued follow-ups, even if their agent and owner match.
+	task, err := q.GetAgentTask(ctx, rows[0].ID)
+	if err != nil {
+		return controlScope{}, errInteraction
+	}
+	d, err := q.GetChannelTaskDelivery(ctx, task.ID)
+	if err != nil {
+		return controlScope{}, errInteraction
+	}
+	scope := controlScope{installation: inst.ID, workspace: inst.WorkspaceID, agent: inst.AgentID, user: cs.CreatorID, binding: b.ID, session: cs.ID, task: task.ID, runtime: task.RuntimeID, chat: chat, sender: sender, revision: b.RouteRevision, attempt: task.Attempt}
+	if !scope.matches(task, d) {
+		return controlScope{}, errInteraction
+	}
+	return scope, nil
+}
+
+func (s controlScope) matches(t db.AgentTaskQueue, d db.ChannelTaskDelivery) bool {
+	return s.user.Valid && s.task.Valid && s.sender != "" && s.chat != "" &&
+		(t.Status == "running" || t.Status == "dispatched" || t.Status == "waiting_local_directory") &&
+		t.ID == s.task && t.Attempt == s.attempt && t.RuntimeID == s.runtime && t.AgentID == s.agent &&
+		t.ChatSessionID == s.session && t.InitiatorUserID == s.user &&
+		d.TaskID == s.task && d.InstallationID == s.installation && d.ChannelType == channelTypeWecom &&
+		d.BindingID == s.binding && d.RouteRevision == s.revision && d.ChatType == "p2p" &&
+		d.ChannelChatID == s.chat && d.ChannelSenderID.Valid && d.ChannelSenderID.String == s.sender
+}
+
+func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation, id engine.ResolvedIdentity, msg channel.InboundMessage) (string, bool) {
+	fields := strings.Fields(msg.CommandText)
+	if len(fields) == 0 {
+		return "", false
+	}
+	cmd := strings.ToLower(fields[0])
+	switch cmd {
+	case "/stop", "/approve", "/deny", "/answer":
+	default:
+		return "", false
+	}
+	src := msg.Source
+	p := copyFor(localeFor(ctx, c.replier.languages, inst.ID, aibotChatTypeFromChannel(src.ChatType), src.SenderID)).Control
+	if src.ChatType != channel.ChatTypeP2P || !id.UserID.Valid || id.UserID != inst.InstallerUserID {
+		return p.Private, true
+	}
+	raw, err := wecomMsgFromRaw(msg)
+	if err != nil || raw.MsgType != "text" || msg.MessageID == "" || msg.HasSelectedContext {
+		return p.Usage, true
+	}
+	if (cmd == "/stop" && len(fields) != 1) || (cmd == "/answer" && len(fields) < 3) || ((cmd == "/approve" || cmd == "/deny") && len(fields) != 2) {
+		return p.Usage, true
+	}
+	s, err := c.current(ctx, inst, src.SenderID, src.ChatID)
+	if err != nil {
+		return p.None, true
+	}
+	if cmd == "/stop" {
+		_, err = c.tasks.CancelTaskWithResult(ctx, s.task, service.CancelTaskOptions{
+			UserInitiated: true, CancelledBy: service.TaskCancellationActor{Type: "user", ID: id.UserID},
+		})
+		if err != nil {
+			return p.Failed, true
+		}
+		c.mu.Lock()
+		for code, r := range c.pending {
+			if r.scope == s {
+				delete(c.pending, code)
+			}
+		}
+		c.mu.Unlock()
+		return p.Stopped, true
+	}
+	return c.decide(s, cmd, fields, p), true
+}
+
+func (c *Controls) decide(s controlScope, cmd string, fields []string, p controlCopy) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.pending[strings.ToLower(fields[1])]
+	if r == nil || r.scope != s || !time.Now().Before(r.expires) || r.decision.Decision != "" {
+		return p.Expired
+	}
+	switch cmd {
+	case "/deny":
+		r.decision.Decision = "deny"
+		return p.Denied
+	case "/approve":
+		if r.question {
+			return p.Usage
+		}
+		r.decision.Decision = "approve"
+		return p.Approved
+	case "/answer":
+		if !r.question {
+			return p.Usage
+		}
+		answer := strings.Join(fields[2:], " ")
+		if len(answer) > 1500 {
+			return p.Usage
+		}
+		if n, err := strconv.Atoi(answer); err == nil && r.options > 0 && (n < 1 || n > r.options) {
+			return p.Usage
+		}
+		r.decision = protocol.TaskDecision{Decision: "answer", Answer: answer}
+		return p.Answered
+	}
+	return p.Usage
+}
+
+// Exchange accepts either a new request or a poll, never both. Revalidate
+// the delivery snapshot, live binding and actor before releasing a decision.
+func (c *Controls) Exchange(ctx context.Context, t db.AgentTaskQueue, in protocol.TaskInteraction) (protocol.TaskDecision, error) {
+	var zero protocol.TaskDecision
+	if t.Status != "running" || !t.ChatSessionID.Valid {
+		return zero, errInteraction
+	}
+	d, err := c.store.Queries.GetChannelTaskDelivery(ctx, t.ID)
+	if err != nil || d.ChannelType != channelTypeWecom || d.ChatType != "p2p" || !d.ChannelSenderID.Valid {
+		return zero, errInteraction
+	}
+	i, err := c.store.GetInstallation(ctx, d.InstallationID)
+	if err != nil || i.Status != InstallationActive || i.InstallerUserID != t.InitiatorUserID || i.AgentID != t.AgentID {
+		return zero, errInteraction
+	}
+	inst := engine.ResolvedInstallation{ID: i.ID, WorkspaceID: i.WorkspaceID, AgentID: i.AgentID, InstallerUserID: i.InstallerUserID, Active: true}
+	msg := channel.InboundMessage{}
+	msg.Source.SenderID = d.ChannelSenderID.String
+	identity, err := (&identityResolver{store: c.store}).ResolveSender(ctx, inst, msg)
+	if err != nil || identity.UserID != inst.InstallerUserID || auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), "") != nil {
+		return zero, errInteraction
+	}
+	ok, err := c.tasks.MemberMayInvokeAgent(ctx, t.AgentID, identity.UserID)
+	if err != nil || !ok {
+		return zero, errInteraction
+	}
+	s, err := c.current(ctx, inst, msg.Source.SenderID, d.ChannelChatID)
+	if err != nil || !s.matches(t, d) {
+		return zero, errInteraction
+	}
+	if in.Token != "" {
+		return c.poll(s, in.Token)
+	}
+	p := copyFor(localeForUser(ctx, c.replier.languages, s.user)).Control
+	code, r, body, err := c.register(s, in, p)
+	if err != nil {
+		return zero, err
+	}
+	if err = c.replier.postPrivate(ctx, inst, s.sender, body); err != nil {
+		c.mu.Lock()
+		delete(c.pending, code)
+		c.mu.Unlock()
+		return zero, errInteraction
+	}
+	return protocol.TaskDecision{Token: r.token}, nil
+}
+
+func (c *Controls) register(s controlScope, in protocol.TaskInteraction, p controlCopy) (string, *pendingControl, string, error) {
+	var key [20]byte
+	rand.Read(key[:])
+	token := hex.EncodeToString(key[:])
+	code := token[:8]
+	body, ok := controlPrompt(in, code, p)
+	if !ok {
+		return "", nil, "", errInteraction
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending[code] != nil {
+		return "", nil, "", errInteraction
+	}
+	count := 0
+	for _, item := range c.pending {
+		if item.scope == s {
+			count++
+		}
+	}
+	if count >= 8 {
+		return "", nil, "", errInteraction
+	}
+	r := &pendingControl{scope: s, token: token, question: in.Kind == "question", options: len(in.Options), expires: time.Now().Add(5 * time.Minute)}
+	c.pending[code] = r
+	time.AfterFunc(time.Until(r.expires), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.pending[code] == r {
+			delete(c.pending, code)
+		}
+	})
+	return code, r, body, nil
+}
+
+func (c *Controls) poll(s controlScope, token string) (protocol.TaskDecision, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(token) != 40 {
+		return protocol.TaskDecision{}, errInteraction
+	}
+	r := c.pending[token[:8]]
+	if r == nil || r.scope != s || r.token != token || !time.Now().Before(r.expires) {
+		return protocol.TaskDecision{}, errInteraction
+	}
+	if r.decision.Decision == "" {
+		return protocol.TaskDecision{Token: token}, nil
+	}
+	delete(c.pending, token[:8])
+	return r.decision, nil
+}
+
+func controlPrompt(in protocol.TaskInteraction, code string, p controlCopy) (string, bool) {
+	title := map[string]string{"command": p.Command, "files": p.Files, "permissions": p.Permissions, "question": p.Question}[in.Kind]
+	if title == "" || strings.TrimSpace(in.Detail) == "" || len(in.Options) > 12 || (in.Kind != "question" && len(in.Options) > 0) {
+		return "", false
+	}
+	detail := in.Detail
+	for i, opt := range in.Options {
+		detail += fmt.Sprintf("\n%d. %s", i+1, opt)
+	}
+	// Never approve a truncated, redacted or visually reordered action.
+	if strings.Contains(detail, "```") || len(detail) > 2600 || redactSecrets(detail) != detail || strings.ContainsAny(detail, "\x00\r\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
+		return "", false
+	}
+	detail = "\x60\x60\x60\n" + breakMemberLinks(defuseThinkTags(detail)) + "\n\x60\x60\x60"
+	format := p.Ask
+	if in.Kind == "question" {
+		format = p.Choose
+	}
+	return fmt.Sprintf(format, title, detail, code, code), true
+}

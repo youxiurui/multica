@@ -98,6 +98,9 @@ const (
 // the answer arrives the binding row may have been re-pointed, and the frame
 // has to go back to the chat that asked.
 type streamHandle struct {
+	// Set only for an authorized direct chat at ingest.
+	chatLink string
+
 	// ReqID is the aibot_msg_callback's req_id. WeCom refuses a stream frame
 	// carrying any other value, including a req_id from an event callback
 	// (errcode 846605). Each round's bubble runs on the req_id of the message

@@ -97,8 +97,8 @@ func (r *sessionBinder) StartSession(ctx context.Context, p engine.StartSessionP
 			InstallationID: p.Installation.ID, Sender: p.Creator,
 			BindingKey: p.Message.Source.ChatID, ChatType: p.Message.Source.ChatType,
 		},
-		Initiator: p.Sender,
-		Body:      p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID,
+		Initiator: p.Sender, SenderChannelID: p.Message.Source.SenderID,
+		Body: p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID,
 		ClaimToken: p.ClaimToken, MediaPendingSeconds: p.MediaPendingSeconds,
 		PersistMessage: p.PersistMessage, HistoryBoundaryPending: p.HistoryBoundaryPending,
 		BeforeCommit: p.BeforeCommit,
@@ -264,14 +264,15 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 		commandText = p.Message.Text
 	}
 	return r.session.AppendUserMessage(ctx, engine.AppendInput{
-		SessionID:      p.SessionID,
-		Sender:         p.Sender,
-		InstallationID: p.InstallationID,
-		Body:           p.Message.Text,
-		CommandText:    commandText,
-		MessageID:      p.Message.MessageID,
-		ClaimToken:     p.ClaimToken,
-		ForceFresh:     p.Message.ForceFresh,
+		SessionID:       p.SessionID,
+		Sender:          p.Sender,
+		SenderChannelID: p.Message.Source.SenderID,
+		InstallationID:  p.InstallationID,
+		Body:            p.Message.Text,
+		CommandText:     commandText,
+		MessageID:       p.Message.MessageID,
+		ClaimToken:      p.ClaimToken,
+		ForceFresh:      p.Message.ForceFresh,
 		// How long the chat task waits before it runs. Without this the run
 		// fires the moment the message lands and the agent is handed the
 		// "[Image]" placeholder while the download is still going.

@@ -23,6 +23,7 @@ import (
 type Outcome string
 
 const (
+	OutcomeControlReply  Outcome = "control_reply"
 	OutcomeDropped       Outcome = "dropped"
 	OutcomeNeedsBinding  Outcome = "needs_binding"
 	OutcomeIngested      Outcome = "ingested"
@@ -56,6 +57,7 @@ const (
 // consumed by the outbound side (OutboundReplier / typing). It mirrors the
 // legacy lark.DispatchResult.
 type Result struct {
+	ControlReply   string
 	Outcome        Outcome
 	DropReason     DropReason
 	InstallationID pgtype.UUID
@@ -459,6 +461,8 @@ type TypingNotifier interface {
 // optional. OriginType is the issue.origin_type label written for /issue
 // commands from this channel (Feishu: "lark_chat").
 type ResolverSet struct {
+	// Control handles adapter-specific commands after authorization, before chat writes.
+	Control      func(context.Context, ResolvedInstallation, ResolvedIdentity, channel.InboundMessage) (string, bool)
 	Installation InstallationResolver
 	Identity     IdentityResolver
 	Dedup        Deduper

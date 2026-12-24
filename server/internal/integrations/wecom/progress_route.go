@@ -43,6 +43,8 @@ import (
 
 // transcriptLookup reads the rows a bubble shows. *db.Queries satisfies it.
 type transcriptLookup interface {
+	GetWorkspace(context.Context, pgtype.UUID) (db.Workspace, error)
+	ListTaskMessagesSince(context.Context, db.ListTaskMessagesSinceParams) ([]db.TaskMessage, error)
 	ListTaskProgressSince(ctx context.Context, arg db.ListTaskProgressSinceParams) ([]db.ListTaskProgressSinceRow, error)
 }
 
@@ -180,9 +182,8 @@ func (m *TypingIndicatorManager) progressListening() bool {
 // handleTaskMessage queues the run's transcript for its bubble — the tool calls
 // and the reasoning between them, which are the whole middle of a run.
 //
-// The message is only classified here. Tool results and the answer being
-// written are most of the event's volume and are dropped without anything
-// queued; everything else is done by the lane.
+// The subscriber queues identifiers only. Prose never triggers work;
+// the next tool event can provide context for a preceding explanation.
 func (m *TypingIndicatorManager) handleTaskMessage(e events.Event) {
 	if !m.progressListening() {
 		return
@@ -389,19 +390,17 @@ func (m *TypingIndicatorManager) showProgress(ctx context.Context, n progressNud
 		if err != nil || !taskID.Valid {
 			return true
 		}
-		rows, err := m.tasks.ListTaskProgressSince(ctx, db.ListTaskProgressSinceParams{TaskID: taskID, AfterSeq: slot.folded})
+		steps, until, err := readBubbleSteps(ctx, m.tasks, taskID, slot.folded, h, c)
 		if err != nil {
 			m.log.DebugContext(ctx, "wecom typing: could not read the run's progress",
 				"task_id", n.taskID, "error", err)
 		}
-		for _, row := range rows {
-			if step, ok := stepFromMessage(messageFromRow(row)); ok && feed.fold(step, c, h.Level) {
+		for _, step := range steps {
+			if feed.fold(step, c, h.Level) {
 				added = true
 			}
-			if row.Seq > through {
-				through = row.Seq
-			}
 		}
+		through = until
 	}
 	if through > slot.folded || started {
 		m.streams.markFolded(sessionID, roundKey, n.taskID, through, started)
@@ -521,6 +520,9 @@ func progressSeqOf(payload any) (int32, bool) {
 	// The kind alone decides it, and stepFromMessage is where that is
 	// decided. ListTaskProgressSince names the same kinds in SQL;
 	// TestTheTranscriptQueryReadsWhatTheBubbleShows holds the two together.
+	if msgType == "tool_result" && detailedProgress() {
+		return int32(seq), true
+	}
 	if _, ok := stepFromMessage(taskMessage{msgType: msgType}); !ok {
 		return 0, false
 	}

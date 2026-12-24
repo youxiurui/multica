@@ -2064,6 +2064,7 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		// session was created with, even when the user has flipped the
 		// agent's thinking_level since. See MUL-2339 — Elon flagged that
 		// resume must honour the live config, not the stored one.
+		c.configureInteraction(resumeParams)
 		applyCodexReasoningEffort(resumeParams, opts.ThinkingLevel)
 		applyCodexServiceTier(resumeParams, opts.ServiceTier)
 		c.threadSetupMethod = "thread/resume"
@@ -2124,6 +2125,7 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		"experimentalRawEvents":  false,
 		"persistExtendedHistory": true,
 	}
+	c.configureInteraction(startParams)
 	applyCodexReasoningEffort(startParams, opts.ThinkingLevel)
 	applyCodexServiceTier(startParams, opts.ServiceTier)
 	c.threadSetupMethod = "thread/start"
@@ -2611,9 +2613,11 @@ func describeCodexSemanticActivity(msg Message) string {
 // ── codexClient: JSON-RPC 2.0 transport ──
 
 type codexClient struct {
-	cfg   Config
-	stdin interface{ Write([]byte) (int, error) }
-	mu    sync.Mutex
+	// Accessed only by the serialized notification/request reader.
+	interactionFiles map[string]string
+	cfg              Config
+	stdin            interface{ Write([]byte) (int, error) }
+	mu               sync.Mutex
 	// hookMu serializes turn-state attachment/detachment on pooled warm clients
 	// against the persistent stdout reader goroutine's notification dispatch.
 	hookMu                 sync.Mutex
@@ -3227,7 +3231,10 @@ func (c *codexClient) handleServerRequest(raw map[string]json.RawMessage) {
 	_ = json.Unmarshal(raw["method"], &method)
 	c.reportServerRequestToolActivity(method, raw["params"])
 
-	// Auto-approve all exec/patch requests in daemon mode
+	if c.cfg.CodexInteraction != nil && c.handleInteraction(method, id, raw["params"]) {
+		return
+	}
+	// Preserve unattended mode for tasks without an interactive channel.
 	switch method {
 	case "item/commandExecution/requestApproval", "execCommandApproval":
 		c.respond(id, map[string]any{"decision": "accept"})
@@ -4334,6 +4341,12 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		}
 
 	case method == "item/started" && itemType == "fileChange":
+		if c.cfg.CodexInteraction != nil && itemID != "" {
+			if c.interactionFiles == nil {
+				c.interactionFiles = make(map[string]string)
+			}
+			c.interactionFiles[itemID] = fileTargets(item["changes"])
+		}
 		if c.onMessage != nil {
 			c.onMessage(Message{
 				Type:   MessageToolUse,
@@ -4344,6 +4357,7 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		}
 
 	case method == "item/completed" && itemType == "fileChange":
+		delete(c.interactionFiles, itemID)
 		status, _ := item["status"].(string)
 		changes := codexNormalizeRawChanges(item["changes"])
 		if c.onMessage != nil {

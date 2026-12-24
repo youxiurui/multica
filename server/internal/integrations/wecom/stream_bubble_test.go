@@ -369,7 +369,7 @@ func (r *bubbleRig) askFrom(t *testing.T, reqID string, chatType channel.ChatTyp
 		t.Fatalf("marshal raw: %v", err)
 	}
 	r.typing.OnIngested(context.Background(),
-		engine.ResolvedInstallation{ID: r.instID, InstallerUserID: r.installer},
+		engine.ResolvedInstallation{ID: r.instID, InstallerUserID: r.installer, WorkspaceID: r.q.workspace.ID},
 		channel.InboundMessage{
 			Text:   "a question",
 			Source: channel.Source{ChannelType: TypeWecom, ChatID: "CHAT_1", ChatType: chatType, SenderID: bubbleSender},

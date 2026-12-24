@@ -31,10 +31,9 @@ package wecom
 // whole window and says less than the word it replaced. And nobody reads a
 // file in a chat bubble — the web transcript is where the body goes.
 //
-// Everything arriving on tool_result is a content block by definition, which
-// is why that whole message type is refused before it costs a database read.
-// On the input side the bodies are named keys, and progressBodyKeys is the
-// list.
+// The shared renderer refuses tool_result. The detailed WeCom adapter
+// derives counts locally and never passes raw output to this renderer.
+// On the input side progressBodyKeys names the bodies to exclude.
 
 import (
 	"encoding/json"
@@ -141,6 +140,7 @@ const (
 	// it was reasoning while doing it. It arrives as increments and lands in
 	// the feed's rolling tail rather than as a line in the step list.
 	progressThinking
+	progressSummary
 )
 
 // progressStep is one thing the agent did, already stripped of everything no
@@ -387,6 +387,8 @@ func (s progressStep) line(c copyPack, level progressLevel) string {
 	switch s.kind {
 	case progressStarting:
 		return p.Starting
+	case progressSummary:
+		return s.arg
 	case progressThinking:
 		// Already cleaned by safeThinking; the feed routes it to the tail
 		// rather than to the step list. It passes through here so the tier

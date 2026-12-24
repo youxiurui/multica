@@ -421,6 +421,13 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		}, finalizeMark, nil
 	}
 
+	if set.Control != nil && !startChat && !msg.ForceFresh {
+		if reply, handled := set.Control(ctx, inst, identity, msg); handled {
+			return Result{Outcome: OutcomeControlReply, InstallationID: inst.ID,
+				Sender: msg.Source.SenderID, ControlReply: reply}, finalizeMark, nil
+		}
+	}
+
 	// Help is answered before resolving a Chat so it cannot alter its route,
 	// history, or pending context boundary. A consumed /new or /clear body is
 	// literal agent input, even when it starts with /help.

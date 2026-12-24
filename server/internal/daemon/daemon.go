@@ -10906,6 +10906,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	interactiveCodex := provider == "codex" && task.ChatChannelType == execenv.ChannelTypeWecom && task.ChatType == execenv.ChatTypeP2P
+	if interactiveCodex {
+		taskWarmPool = nil
+	}
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
@@ -10995,6 +10999,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WarmPool:       taskWarmPool,
 
 		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
+	}
+	if interactiveCodex {
+		backendConfig.CodexInteraction = func(req protocol.TaskInteraction) protocol.TaskDecision {
+			return d.client.taskInteraction(ctx, task.ID, req)
+		}
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can

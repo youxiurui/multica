@@ -107,6 +107,10 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 MULTICA_WEIXIN_SECRET_KEY=<base64 編碼的 32 位元組金鑰>
 ```
 
+安裝者在有權查看工具詳情的私訊中，預設可看到執行前的簡短說明、常用指令的操作名稱和結果統計。進度中不顯示原始輸出。設定 HTTPS 應用程式網址後，可從回覆開啟完整對話。 `MULTICA_WECOM_PROGRESS_MODE=detailed` · `compact` (還原原有進度顯示)
+
+機器人安裝者可在已綁定的企微私聊中傳送 `/stop` 停止目前執行，保留排隊訊息與已完成的修改。更新伺服器與工作電腦端後，Codex 請求權限或提出結構化問題時，請在 5 分鐘內以文字傳送 `/approve 編號`、`/deny 編號` 或 `/answer 編號 序號或答案`。編號僅限一次。沙箱已允許的操作不會逐項詢問。不要傳送密碼或金鑰。待處理請求保存在單一後端執行個體記憶體中，重啟或逾時不會自動授權。
+
 這些金鑰用於加密儲存 Bot 憑據。生成、儲存和輪換方法見[環境變數](/environment-variables)。Multica Cloud 已完成這項配置。
 
 企業微信的回覆只能經由某個程序持有的 WebSocket 發出。回覆產生在其他副本上時，結果取決於實時中繼（realtime relay）的模式：

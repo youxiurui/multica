@@ -41,6 +41,7 @@ type fakeTranscript struct {
 }
 
 type fakeTranscriptRow struct {
+	output  string
 	seq     int32
 	msgType string
 	tool    string
@@ -53,7 +54,7 @@ func newFakeTranscript() *fakeTranscript {
 }
 
 // file appends one message to a task's transcript and returns its seq.
-func (f *fakeTranscript) file(t testing.TB, taskID, msgType, tool, content string, input map[string]any) int32 {
+func (f *fakeTranscript) file(t testing.TB, taskID, msgType, tool, content string, input map[string]any, output ...string) int32 {
 	t.Helper()
 	var raw []byte
 	if input != nil {
@@ -66,7 +67,7 @@ func (f *fakeTranscript) file(t testing.TB, taskID, msgType, tool, content strin
 	defer f.mu.Unlock()
 	f.next[taskID]++
 	seq := f.next[taskID]
-	f.rows[taskID] = append(f.rows[taskID], fakeTranscriptRow{seq: seq, msgType: msgType, tool: tool, content: content, input: raw})
+	f.rows[taskID] = append(f.rows[taskID], fakeTranscriptRow{output: strings.Join(output, ""), seq: seq, msgType: msgType, tool: tool, content: content, input: raw})
 	return seq
 }
 
@@ -76,7 +77,7 @@ func (f *fakeTranscript) readCount() int {
 	return f.reads
 }
 
-func (f *fakeTranscript) ListTaskProgressSince(_ context.Context, arg db.ListTaskProgressSinceParams) ([]db.ListTaskProgressSinceRow, error) {
+func (f *fakeTranscript) ListTaskMessagesSince(_ context.Context, arg db.ListTaskMessagesSinceParams) ([]db.TaskMessage, error) {
 	f.mu.Lock()
 	gate := f.gate
 	f.begun++
@@ -90,17 +91,13 @@ func (f *fakeTranscript) ListTaskProgressSince(_ context.Context, arg db.ListTas
 	if f.err != nil {
 		return nil, f.err
 	}
-	out := []db.ListTaskProgressSinceRow{}
+	out := []db.TaskMessage{}
 	for _, r := range f.rows[util.UUIDToString(arg.TaskID)] {
-		if r.seq <= arg.AfterSeq {
+		if r.seq <= arg.Seq {
 			continue
 		}
-		switch r.msgType {
-		case "tool_use", "thinking", "error": // the query's IN list
-		default:
-			continue
-		}
-		out = append(out, db.ListTaskProgressSinceRow{
+		out = append(out, db.TaskMessage{
+			Output:  pgtype.Text{String: r.output, Valid: r.output != ""},
 			Seq:     r.seq,
 			Type:    r.msgType,
 			Tool:    pgtype.Text{String: r.tool, Valid: r.tool != ""},
@@ -112,10 +109,22 @@ func (f *fakeTranscript) ListTaskProgressSince(_ context.Context, arg db.ListTas
 }
 
 func (f *fakeOutboundQueries) ListTaskProgressSince(ctx context.Context, arg db.ListTaskProgressSinceParams) ([]db.ListTaskProgressSinceRow, error) {
-	if f.transcript == nil {
-		return []db.ListTaskProgressSinceRow{}, nil
+	rows, err := f.ListTaskMessagesSince(ctx, db.ListTaskMessagesSinceParams{TaskID: arg.TaskID, Seq: arg.AfterSeq})
+	var out []db.ListTaskProgressSinceRow
+	for _, r := range rows {
+		switch r.Type {
+		case "tool_use", "thinking", "error":
+			out = append(out, db.ListTaskProgressSinceRow{Seq: r.Seq, Type: r.Type, Tool: r.Tool, Content: r.Content, Input: r.Input})
+		}
 	}
-	return f.transcript.ListTaskProgressSince(ctx, arg)
+	return out, err
+}
+
+func (f *fakeOutboundQueries) ListTaskMessagesSince(ctx context.Context, arg db.ListTaskMessagesSinceParams) ([]db.TaskMessage, error) {
+	if f.transcript == nil {
+		return nil, nil
+	}
+	return f.transcript.ListTaskMessagesSince(ctx, arg)
 }
 
 // waitProgress blocks until the manager's lane has nothing queued or running,

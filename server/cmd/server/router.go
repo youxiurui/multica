@@ -652,6 +652,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// connection of its own outside the per-installation supervisor. The Router
 	// is the single shared inbound handler injected into every Channel.
 	channelRegistry := channel.NewRegistry()
+	var wecomControls *wecom.Controls
 	channelRouter := engine.NewRouter(h.IssueService, h.TaskService, queries, engine.RouterConfig{
 		Logger: slog.Default(), Lifecycle: h,
 	})
@@ -1209,6 +1210,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// by the engine, and the engine's own tests build a WeCom set
 				// without one.
 				wecomSet.Typing = wecomTyping
+				wecomControls = wecom.NewControls(wecomStore, h.TaskService, wecomReplier)
+				wecomSet.Control = wecomControls.Handle
 				channelRouter.Register(wecom.TypeWecom, wecomSet)
 
 				// EventChatDone subscriber: pushes the agent's chat reply
@@ -1909,6 +1912,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/supplements/claim", h.ClaimTaskSupplement)
 		r.Post("/tasks/{taskId}/supplements/{commentId}/ack", h.AckTaskSupplement)
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
+		if wecomControls != nil {
+			r.Post("/tasks/{taskId}/interaction", h.TaskInteraction(wecomControls.Exchange))
+		}
 		r.Post("/tasks/{taskId}/progress", h.ReportTaskProgress)
 		r.Post("/tasks/{taskId}/complete", h.CompleteTask)
 		r.Post("/tasks/{taskId}/fail", h.FailTask)
