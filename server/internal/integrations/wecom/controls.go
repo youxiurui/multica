@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,6 +97,13 @@ func (s controlScope) matches(t db.AgentTaskQueue, d db.ChannelTaskDelivery) boo
 		d.ChannelChatID == s.chat && d.ChannelSenderID.Valid && d.ChannelSenderID.String == s.sender
 }
 
+func (s controlScope) cancelOptions() service.CancelTaskOptions {
+	return service.CancelTaskOptions{
+		UserInitiated: true,
+		CancelledBy:   service.TaskCancellationActor{Type: "member", ID: s.user},
+	}
+}
+
 func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation, id engine.ResolvedIdentity, msg channel.InboundMessage) (string, bool) {
 	fields := strings.Fields(msg.CommandText)
 	if len(fields) == 0 {
@@ -124,11 +132,14 @@ func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation,
 		return p.None, true
 	}
 	if cmd == "/stop" {
-		_, err = c.tasks.CancelTaskWithResult(ctx, s.task, service.CancelTaskOptions{
-			UserInitiated: true, CancelledBy: service.TaskCancellationActor{Type: "user", ID: id.UserID},
-		})
+		result, err := c.tasks.CancelTaskWithResult(ctx, s.task, s.cancelOptions())
 		if err != nil {
+			slog.WarnContext(ctx, "wecom: stop failed", "task_id", util.UUIDToString(s.task), "error", err)
 			return p.Failed, true
+		}
+		// The service also returns the existing row when the run finished first.
+		if result.Task.Status != "cancelled" {
+			return p.None, true
 		}
 		c.mu.Lock()
 		for code, r := range c.pending {

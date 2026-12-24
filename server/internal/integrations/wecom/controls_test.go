@@ -2,17 +2,40 @@ package wecom
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+// Stop at the transaction boundary after the real service validates the actor.
+type stopTxProbe struct{ err error }
+
+func (p stopTxProbe) Begin(context.Context) (pgx.Tx, error) { return nil, p.err }
+
+func TestWeComStopMemberCancellation(t *testing.T) {
+	s := controlScope{task: dbid.NewV7(), user: dbid.NewV7()}
+	opts := s.cancelOptions()
+	reachedTx := errors.New("reached cancellation transaction")
+	tasks := service.TaskService{TxStarter: stopTxProbe{err: reachedTx}}
+	_, err := tasks.CancelTaskWithResult(t.Context(), s.task, opts)
+	if !errors.Is(err, reachedTx) {
+		t.Fatalf("service rejected the WeCom cancellation before starting the transaction: %v", err)
+	}
+	if !opts.UserInitiated || opts.CancelledBy.Type != "member" || opts.CancelledBy.ID != s.user || opts.QueuedOnly {
+		t.Fatal("stop must cancel the active task as the verified chat owner")
+	}
+}
 
 func TestControlScope(t *testing.T) {
 	s := controlScope{installation: dbid.NewV7(), binding: dbid.NewV7(), agent: dbid.NewV7(), task: dbid.NewV7(), session: dbid.NewV7(), user: dbid.NewV7(), runtime: dbid.NewV7(), revision: 1, chat: "dm", sender: "person"}
