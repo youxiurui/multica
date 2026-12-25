@@ -287,7 +287,7 @@ func (c *Controls) poll(s controlScope, token string) (protocol.TaskDecision, er
 }
 
 func controlPrompt(in protocol.TaskInteraction, code string, p controlCopy) (string, bool) {
-	title := map[string]string{"command": p.Command, "files": p.Files, "permissions": p.Permissions, "question": p.Question}[in.Kind]
+	title := map[string]string{"browser": p.Browser, "command": p.Command, "files": p.Files, "permissions": p.Permissions, "question": p.Question}[in.Kind]
 	if title == "" || strings.TrimSpace(in.Detail) == "" || len(in.Options) > 12 || (in.Kind != "question" && len(in.Options) > 0) {
 		return "", false
 	}

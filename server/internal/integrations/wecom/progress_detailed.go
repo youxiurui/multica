@@ -83,18 +83,26 @@ func readBubbleSteps(ctx context.Context, q transcriptLookup, id pgtype.UUID, af
 			continue
 		}
 		through = max(through, r.Seq)
+		// A tool's public preamble may be followed by a plan or summary
+		// event. Keep it until the tool call commits it.
 		if r.Type == "tool_use" && note.Len() > 0 && note.Len() <= maxNoteBytes {
 			if text := safeFragment(note.String()); text != "" {
 				steps = append(steps, progressStep{kind: progressSummary, arg: fmt.Sprintf(c.Progress.Note, text)})
 			}
 		}
-		note.Reset()
+		if r.Type != "thinking" && r.Type != "plan" {
+			note.Reset()
+		}
 		if r.Type == "tool_result" {
 			steps = append(steps, progressStep{kind: progressSummary, arg: "↳ " + resultSummary(r, c.Progress)})
 			continue
 		}
 		msg := taskMessage{msgType: r.Type, tool: r.Tool.String, content: r.Content.String}
 		if r.Type == "tool_use" {
+			if name := browserTool(msg.tool); name != "" {
+				steps = append(steps, progressStep{kind: progressSummary, arg: browserStep(name, c.Progress)})
+				continue
+			}
 			_ = json.Unmarshal(r.Input, &msg.input)
 		}
 		if step, ok := stepFromMessage(msg); ok {
@@ -157,6 +165,20 @@ func shortCommand(step progressStep, input map[string]any, p progressCopy) progr
 // filenames, or inferred success. Errors have their own transcript events.
 func resultSummary(row db.TaskMessage, p progressCopy) string {
 	tool := row.Tool.String
+	if name := browserTool(tool); name != "" {
+		out := strings.ToLower(strings.TrimSpace(row.Output.String))
+		switch {
+		case strings.Contains(out, "user rejected mcp tool call"), strings.HasPrefix(out, "declined"), strings.HasPrefix(out, "rejected"):
+			return p.BrowserDenied
+		case strings.Contains(out, "timed out"), strings.Contains(out, "timeout"):
+			return p.BrowserTimeout
+		case strings.HasPrefix(out, "failed"), strings.HasPrefix(out, "error"), strings.Contains(out, "\nerror:"):
+			return p.BrowserFailed
+		case out == "completed" || strings.HasPrefix(out, "completed\n"):
+			return p.BrowserDone
+		}
+		return fmt.Sprintf(p.ToolDone, name)
+	}
 	if !toolIdentifier.MatchString(tool) || redactSecrets(tool) != tool {
 		tool = p.GenericTool
 	}

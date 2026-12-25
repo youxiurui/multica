@@ -45,7 +45,7 @@ func (c *codexClient) configureInteraction(params map[string]any) {
 
 func (c *codexClient) handleInteraction(method string, id int, params json.RawMessage) bool {
 	switch method {
-	case "item/tool/requestUserInput", "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
+	case "mcpServer/elicitation/request", "item/tool/requestUserInput", "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
 		// The reader must keep servicing interruption and terminal events.
 		var target struct{ ItemID string }
 		_ = json.Unmarshal(params, &target)
@@ -55,14 +55,14 @@ func (c *codexClient) handleInteraction(method string, id int, params json.RawMe
 			c.respond(id, result)
 		}()
 		return true
-	case "mcpServer/elicitation/request":
-		c.respond(id, map[string]any{"action": "decline", "content": nil, "_meta": nil})
-		return true
 	}
 	return false
 }
 
 func (c *codexClient) interactionResult(method string, params json.RawMessage, files string) any {
+	if method == "mcpServer/elicitation/request" {
+		return c.browserApproval(params)
+	}
 	if method == "item/tool/requestUserInput" {
 		return c.questionResult(params)
 	}

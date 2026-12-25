@@ -181,6 +181,9 @@ var errNothingToSay = errors.New("wecom: nothing to say for this round")
 // roundTurn is what take hands back: the round's bubble, if it still has one
 // that can be written to.
 type roundTurn struct {
+	// Final unread messages may still be behind the progress throttle.
+	folded map[string]int32
+	feed   *progressFeed
 	// Handle is the round's open bubble. HasBubble says whether there is one:
 	// a round with no painted frame, or one past the protocol's window,
 	// reports false and its words go out as an ordinary message — the handle
@@ -843,6 +846,7 @@ func (s *streamStore) takeAtLocked(key string, i int) roundTurn {
 	turn := roundTurn{}
 	if entry.painted && !s.expiredLocked(entry.handle.CreatedAt) {
 		turn.Handle, turn.HasBubble = entry.handle, true
+		turn.feed, turn.folded = entry.feed, entry.folded
 		// The server's verdict travels with the handle: a stream it has
 		// disowned still names the chat, and that addressing is all a caller
 		// can use. Writing another frame to it would be one more refusal

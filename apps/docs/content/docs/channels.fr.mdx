@@ -111,6 +111,8 @@ En privé, la personne qui a installé le bot et peut consulter les détails des
 
 Dans la conversation privée WeCom liée, la personne qui a installé le robot peut envoyer `/stop` pour arrêter l’exécution en cours. Les messages en attente et les modifications restent en place. Après la mise à jour du serveur et du daemon, répondez aux demandes d’autorisation et questions structurées de Codex sous cinq minutes avec `/approve CODE`, `/deny CODE` ou `/answer CODE NUMÉRO_OU_RÉPONSE`. Le code est à usage unique. Le bac à sable peut déjà autoriser certaines actions. Ne partagez aucun secret. Une seule instance conserve les demandes en mémoire. Elles expirent sans autorisation au redémarrage ou à la fin du délai.
 
+Dans cette conversation, vous pouvez autoriser une fois ou refuser les actions MCP prises en charge dans le navigateur, comme afficher la liste des onglets ou changer d’onglet. La connexion, les formulaires et les scripts arbitraires sont exclus. Les droits du site restent inchangés. Le mode détaillé conserve après la réponse un journal expurgé, limité au début et à la fin pour les longues exécutions. Il exclut le contenu des pages et le raisonnement interne du modèle.
+
 Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
 
 WeCom ne peut envoyer ses réponses que par le WebSocket détenu par un processus. Ce qu'il advient d'une réponse produite sur une autre réplique dépend du mode du relais temps réel :

@@ -796,6 +796,7 @@ type progressLine struct {
 // decides when the list is worth another frame. One per open bubble, owned by
 // the stream store so it dies exactly when the bubble does.
 type progressFeed struct {
+	history   activityHistory
 	mu        sync.Mutex
 	lines     []progressLine
 	lastFlush time.Time
@@ -858,6 +859,9 @@ func (f *progressFeed) fold(step progressStep, c copyPack, level progressLevel) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dirty = true
+	if detailedProgress() && step.kind != progressThinking && step.kind != progressStarting {
+		f.history.add(text)
+	}
 	switch {
 	case step.kind == progressThinking:
 		// One continuous stream arriving in pieces, so it appends and keeps
@@ -922,7 +926,10 @@ func (f *progressFeed) continued() *progressFeed {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &progressFeed{now: f.now, thinking: f.thinking}
+	next := &progressFeed{now: f.now, thinking: f.thinking, history: f.history}
+	next.history.first = append([]string(nil), f.history.first...)
+	next.history.last = append([]string(nil), f.history.last...)
+	return next
 }
 
 // pending reports whether the feed holds something no frame has carried yet.
