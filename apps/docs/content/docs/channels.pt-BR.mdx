@@ -111,7 +111,16 @@ Por padrão, quem instalou o bot e tem acesso aos detalhes das ferramentas vê e
 
 Quem instalou o bot pode enviar `/stop` na conversa privada vinculada do WeCom para interromper a execução atual. As mensagens na fila e as alterações feitas permanecem. Atualize o servidor e o daemon para receber pedidos de permissão e perguntas estruturadas do Codex. Responda por texto em cinco minutos com `/approve CÓDIGO`, `/deny CÓDIGO` ou `/answer CÓDIGO NÚMERO_OU_RESPOSTA`. Cada código vale uma vez. Ações já permitidas podem ocorrer sem confirmação. Não envie segredos. Os pedidos ficam na memória de uma única instância e expiram sem autorização quando o prazo acaba ou o servidor reinicia.
 
-Nessa conversa, você pode autorizar uma vez ou recusar ações MCP compatíveis no navegador, como listar ou alternar abas. Login, preenchimento de formulários e scripts arbitrários ficam de fora. As permissões do site permanecem iguais. O modo detalhado mantém um registro de atividades com dados sensíveis ocultos após a resposta, preservando o início e o fim de registros longos. O registro exclui o conteúdo das páginas e o raciocínio interno do modelo.
+Nos pedidos do Codex para usar o MCP do navegador, `/approve CÓDIGO` autoriza uma única ação e `/deny CÓDIGO` a recusa. Se o pedido oferecer as opções abaixo, você pode escolher a duração da autorização.
+
+- `/approve CÓDIGO task` vale apenas para a execução atual, por até 24 horas.
+- `/approve CÓDIGO 30m` vale por 30 minutos a partir da aprovação e também cobre as execuções criadas depois dela. A conversa privada vinculada do WeCom, a conversa do Multica e o ambiente de execução devem ser os mesmos. Novas tentativas automáticas exigem outra autorização.
+
+As duas opções permitem que o mesmo servidor MCP apenas liste abas, alterne entre elas pelo número e leia instantâneos da página. Isso pode expor o conteúdo de outros sites em que você iniciou sessão nesse navegador. Cliques, abertura de URLs, capturas de tela, leitura de logs e comandos do sistema exigem autorização separada. Não é possível aprovar aqui o login, o preenchimento de formulários ou a execução de scripts arbitrários. As permissões do site permanecem iguais.
+
+Envie `/revoke` nessa conversa privada para revogar essas autorizações, mesmo entre execuções. Elas também expiram quando `/stop` interrompe a execução ou o servidor reinicia.
+
+O modo detalhado mantém um registro de atividades com dados sensíveis ocultos após a resposta, preservando o início e o fim de registros longos. O registro exclui o conteúdo das páginas e o raciocínio interno do modelo.
 
 Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
 

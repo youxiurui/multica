@@ -41,4 +41,21 @@ func TestCodexBrowserApproval(t *testing.T) {
 	if len(requests) != 4 {
 		t.Fatal("unsupported request forwarded")
 	}
+	for _, in := range requests {
+		if in.Browser == nil || !in.Browser.Reusable() || in.Detail != in.Browser.Detail() {
+			t.Fatalf("missing browser metadata: %+v", in)
+		}
+	}
+	for _, tc := range []struct{ tool, params string }{
+		{"browser_tabs", `{"action":"new","url":"https://example.org"}`},
+		{"browser_click", `{"target":"e1","element":"View logs"}`},
+		{"browser_snapshot", `{"filename":"out.txt"}`},
+	} {
+		data := strings.Replace(raw, "browser_tabs", tc.tool, 1)
+		data = strings.Replace(data, `{"action":"select","index":2}`, tc.params, 1)
+		previous := len(requests)
+		if run(data) != "accept" || len(requests) != previous+1 || requests[previous].Browser != nil {
+			t.Fatalf("%s should request one-shot approval", tc.tool)
+		}
+	}
 }

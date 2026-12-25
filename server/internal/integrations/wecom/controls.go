@@ -29,31 +29,38 @@ var errInteraction = errors.New("wecom: unavailable task interaction")
 type controlScope struct {
 	installation, workspace, agent, user, binding, session, task, runtime pgtype.UUID
 	chat, sender                                                          string
-	revision                                                              int64
+	revision, contextRevision                                             int64
+	createdAt                                                             time.Time
 	attempt                                                               int32
 }
 
 type pendingControl struct {
-	scope    controlScope
-	token    string
-	question bool
-	options  int
-	expires  time.Time
-	decision protocol.TaskDecision
+	scope         controlScope
+	token         string
+	question      bool
+	browserServer string
+	viaGrant      bool
+	options       int
+	expires       time.Time
+	decision      protocol.TaskDecision
 }
 
 // Controls is shared by the inbound router and the daemon endpoint on a
-// single backend. Losing this process loses pending requests, never grants.
+// single backend. A restart drops all pending requests and browser grants.
 type Controls struct {
 	store   *Store
 	tasks   *service.TaskService
 	replier *OutboundReplier
 	mu      sync.Mutex
 	pending map[string]*pendingControl
+	grants  map[browserGrantKey]browserGrant
 }
 
 func NewControls(store *Store, tasks *service.TaskService, replier *OutboundReplier) *Controls {
-	return &Controls{store: store, tasks: tasks, replier: replier, pending: make(map[string]*pendingControl)}
+	return &Controls{
+		store: store, tasks: tasks, replier: replier,
+		pending: make(map[string]*pendingControl), grants: make(map[browserGrantKey]browserGrant),
+	}
 }
 
 func (c *Controls) current(ctx context.Context, inst engine.ResolvedInstallation, sender, chat string) (controlScope, error) {
@@ -80,7 +87,19 @@ func (c *Controls) current(ctx context.Context, inst engine.ResolvedInstallation
 	if err != nil {
 		return controlScope{}, errInteraction
 	}
-	scope := controlScope{installation: inst.ID, workspace: inst.WorkspaceID, agent: inst.AgentID, user: cs.CreatorID, binding: b.ID, session: cs.ID, task: task.ID, runtime: task.RuntimeID, chat: chat, sender: sender, revision: b.RouteRevision, attempt: task.Attempt}
+	scope := controlScope{
+		installation: inst.ID, workspace: inst.WorkspaceID, agent: inst.AgentID, user: cs.CreatorID,
+		binding: b.ID, session: cs.ID, task: task.ID, runtime: task.RuntimeID,
+		chat: chat, sender: sender, revision: b.RouteRevision, attempt: task.Attempt,
+	}
+	// A fresh context can be scheduled while an older run is still active.
+	// Never let the old run issue a grant for the new context.
+	if task.ChannelContextRevision.Valid && task.ChannelContextRevision.Int64 == b.ContextRevision && !task.RetryOfTaskID.Valid && !task.RerunOfTaskID.Valid {
+		scope.contextRevision = b.ContextRevision
+	}
+	if task.CreatedAt.Valid {
+		scope.createdAt = task.CreatedAt.Time.UTC()
+	}
 	if !scope.matches(task, d) {
 		return controlScope{}, errInteraction
 	}
@@ -111,7 +130,7 @@ func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation,
 	}
 	cmd := strings.ToLower(fields[0])
 	switch cmd {
-	case "/stop", "/approve", "/deny", "/answer":
+	case "/stop", "/approve", "/deny", "/answer", "/revoke":
 	default:
 		return "", false
 	}
@@ -124,8 +143,13 @@ func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation,
 	if err != nil || raw.MsgType != "text" || msg.MessageID == "" || msg.HasSelectedContext {
 		return p.Usage, true
 	}
-	if (cmd == "/stop" && len(fields) != 1) || (cmd == "/answer" && len(fields) < 3) || ((cmd == "/approve" || cmd == "/deny") && len(fields) != 2) {
+	if !validControlArgs(cmd, fields) {
 		return p.Usage, true
+	}
+	// Timed grants can outlive a run. Revocation must work between runs.
+	if cmd == "/revoke" {
+		c.revoke(controlScope{installation: inst.ID, workspace: inst.WorkspaceID, user: id.UserID, chat: src.ChatID, sender: src.SenderID})
+		return p.Revoked, true
 	}
 	s, err := c.current(ctx, inst, src.SenderID, src.ChatID)
 	if err != nil {
@@ -141,16 +165,24 @@ func (c *Controls) Handle(ctx context.Context, inst engine.ResolvedInstallation,
 		if result.Task.Status != "cancelled" {
 			return p.None, true
 		}
-		c.mu.Lock()
-		for code, r := range c.pending {
-			if r.scope == s {
-				delete(c.pending, code)
-			}
-		}
-		c.mu.Unlock()
+		c.revoke(s)
 		return p.Stopped, true
 	}
 	return c.decide(s, cmd, fields, p), true
+}
+
+func validControlArgs(cmd string, fields []string) bool {
+	switch cmd {
+	case "/revoke", "/stop":
+		return len(fields) == 1
+	case "/deny":
+		return len(fields) == 2
+	case "/answer":
+		return len(fields) >= 3
+	case "/approve":
+		return len(fields) == 2 || (len(fields) == 3 && (fields[2] == "task" || fields[2] == "30m"))
+	}
+	return false
 }
 
 func (c *Controls) decide(s controlScope, cmd string, fields []string, p controlCopy) string {
@@ -167,6 +199,20 @@ func (c *Controls) decide(s controlScope, cmd string, fields []string, p control
 	case "/approve":
 		if r.question {
 			return p.Usage
+		}
+		if len(fields) != 2 {
+			if !validControlArgs(cmd, fields) || r.browserServer == "" {
+				return p.Usage
+			}
+			timed := fields[2] == "30m"
+			if timed && !s.timedBrowserScope() {
+				return p.Usage
+			}
+			c.grantLocked(s, r.browserServer, timed)
+			if timed {
+				return p.ApprovedTimed
+			}
+			return p.ApprovedRun
 		}
 		r.decision.Decision = "approve"
 		return p.Approved
@@ -218,6 +264,9 @@ func (c *Controls) Exchange(ctx context.Context, t db.AgentTaskQueue, in protoco
 		return zero, errInteraction
 	}
 	if in.Token != "" {
+		if in.Kind != "" || in.Detail != "" || len(in.Options) > 0 || in.Browser != nil {
+			return zero, errInteraction
+		}
 		return c.poll(s, in.Token)
 	}
 	p := copyFor(localeForUser(ctx, c.replier.languages, s.user)).Control
@@ -225,9 +274,15 @@ func (c *Controls) Exchange(ctx context.Context, t db.AgentTaskQueue, in protoco
 	if err != nil {
 		return zero, err
 	}
+	if r.token == "" {
+		// A grant matched this exact call. Nothing to send or poll.
+		return r.decision, nil
+	}
 	if err = c.replier.postPrivate(ctx, inst, s.sender, body); err != nil {
 		c.mu.Lock()
-		delete(c.pending, code)
+		if c.pending[code] == r {
+			delete(c.pending, code)
+		}
 		c.mu.Unlock()
 		return zero, errInteraction
 	}
@@ -243,8 +298,24 @@ func (c *Controls) register(s controlScope, in protocol.TaskInteraction, p contr
 	if !ok {
 		return "", nil, "", errInteraction
 	}
+	var browserServer string
+	if in.Browser != nil {
+		if in.Kind != "browser" || !in.Browser.Reusable() || in.Detail != in.Browser.Detail() {
+			return "", nil, "", errInteraction
+		}
+		if s.runtime.Valid {
+			browserServer = in.Browser.Server
+			body += fmt.Sprintf(p.BrowserRun, code)
+			if s.timedBrowserScope() {
+				body += fmt.Sprintf(p.BrowserTimed, code)
+			}
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if browserServer != "" && c.grantedLocked(s, browserServer) {
+		return "", &pendingControl{decision: protocol.TaskDecision{Decision: "approve"}}, "", nil
+	}
 	if c.pending[code] != nil {
 		return "", nil, "", errInteraction
 	}
@@ -257,7 +328,10 @@ func (c *Controls) register(s controlScope, in protocol.TaskInteraction, p contr
 	if count >= 8 {
 		return "", nil, "", errInteraction
 	}
-	r := &pendingControl{scope: s, token: token, question: in.Kind == "question", options: len(in.Options), expires: time.Now().Add(5 * time.Minute)}
+	r := &pendingControl{
+		scope: s, token: token, question: in.Kind == "question", options: len(in.Options),
+		browserServer: browserServer, expires: time.Now().Add(5 * time.Minute),
+	}
 	c.pending[code] = r
 	time.AfterFunc(time.Until(r.expires), func() {
 		c.mu.Lock()

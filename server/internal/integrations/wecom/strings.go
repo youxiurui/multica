@@ -120,6 +120,7 @@ func resolveLocale(s string) Locale {
 type controlCopy struct {
 	Private, Usage, None, Failed, Stopped, Expired, Denied, Approved, Answered string
 	Command, Files, Permissions, Question, Browser, Ask, Choose                string
+	BrowserRun, BrowserTimed, ApprovedRun, ApprovedTimed, Revoked              string
 }
 
 // copyPack is the full set of user-visible strings for one locale. Everything
@@ -405,18 +406,23 @@ var copyPacks = map[Locale]copyPack{
 		AgentArchived: "⚠️ 该智能体已归档，无法回复。请联系工作区管理员。",
 		FreshPending:  "✅ 已准备从空上下文运行。你的下一条聊天消息仍会进入当前对话，但不会带上之前的上下文。",
 		ChatStarted:   "✅ 已新建 Multica 对话。你的下一条消息会进入该对话。",
-		Help:          engine.HelpTextChinese + "\n安装者私聊可用 /stop 停止当前执行，按提示用 /approve 编号、/deny 编号 或 /answer 编号 答案。",
+		Help:          engine.HelpTextChinese + "\n安装者私聊可用 /stop 停止当前运行，按提示用 /approve 编号、/deny 编号 或 /answer 编号 答案。\n部分浏览器操作可用 /approve 编号 task 或 /approve 编号 30m。发送 /revoke 撤销本私聊的浏览器授权。",
 		Control: controlCopy{
 			Private: "仅机器人安装者可在已绑定的私聊中操作。",
-			Usage:   "请单独发送文字 /stop、/approve 编号、/deny 编号 或 /answer 编号 答案。选项可填有效序号。",
+			Usage:   "请单独发送文字 /stop、/approve 编号、/deny 编号、/answer 编号 答案 或 /revoke。仅当提示中列出时，才可在 /approve 编号 后加 task 或 30m。",
 			None:    "当前私聊没有可操作的执行，或暂时无法核实。",
 			Failed:  "未能停止，请在 Multica 查看任务状态。",
 			Stopped: "已请求停止当前执行。排队消息保留，已完成的修改不会撤销。",
 			Expired: "请求不存在、已过期或已处理。",
 			Denied:  "已记录拒绝。", Approved: "已记录本次授权。", Answered: "已记录回答。",
-			Browser: "浏览器 MCP 请求执行一次操作",
-			Command: "Codex 请求执行命令", Files: "Codex 请求修改文件", Permissions: "Codex 请求本轮权限", Question: "Codex 等待你的选择",
-			Ask:    "%s\n%s\n请核对以上内容，5 分钟内回复\n同意请发送 /approve %s\n拒绝请发送 /deny %s",
+			Browser:       "浏览器 MCP 操作请求",
+			BrowserRun:    "\n\n也可授权同一 MCP 服务列出或切换标签页、读取页面快照。可能读到其他已登录网站的内容。点击和打开网址仍需确认。发送 /revoke 可撤销。\n仅本次运行，最长 24 小时\n/approve %s task",
+			BrowserTimed:  "\n30 分钟内有效，含本对话在同一设备上新建的运行\n/approve %s 30m",
+			ApprovedRun:   "已允许本次运行在同一 MCP 服务上列出或切换标签页、读取页面快照，最长 24 小时。发送 /revoke 可撤销。",
+			ApprovedTimed: "已允许同一 MCP 服务列出或切换标签页、读取页面快照，有效期 30 分钟。仅限本对话和当前设备，包括之后新建的运行。发送 /revoke 可撤销。",
+			Revoked:       "已撤销本私聊的浏览器授权。已开始的操作不受影响。",
+			Command:       "Codex 请求执行命令", Files: "Codex 请求修改文件", Permissions: "Codex 请求本轮权限", Question: "Codex 等待你的选择",
+			Ask:    "%s\n%s\n请核对以上内容，5 分钟内回复\n仅同意这一次请发送 /approve %s\n拒绝请发送 /deny %s",
 			Choose: "%s\n%s\n请在 5 分钟内回复\n/answer %s 序号或答案\n或发送 /deny %s 拒绝回答。请勿发送密码或密钥。",
 		},
 		IssueUsage:           "请填写任务标题，格式如下：\n\n`/issue <标题>`\n`[描述]`（可选）",
@@ -524,17 +530,22 @@ var copyPacks = map[Locale]copyPack{
 		AgentArchived: "⚠️ This agent has been archived and can't reply. Please contact your workspace admin.",
 		FreshPending:  "✅ Fresh start ready. Your next message stays in this chat but runs without the earlier context.",
 		ChatStarted:   "✅ Started a new Multica chat. Your next message will enter it.",
-		Help:          engine.HelpTextEnglish + "\nInstaller DM commands: /stop, /approve CODE, /deny CODE, /answer CODE ANSWER.",
+		Help:          engine.HelpTextEnglish + "\nIn the installer DM, use /stop, /approve CODE, /deny CODE or /answer CODE ANSWER.\nFor eligible browser requests use /approve CODE task or /approve CODE 30m. Send /revoke to end browser grants in this DM.",
 		Control: controlCopy{
 			Private: "Only the installer can use this in their linked DM.",
-			Usage:   "Send a text message with /stop, /approve CODE, /deny CODE or /answer CODE ANSWER. Use a valid option number.",
+			Usage:   "Send /stop, /approve CODE, /deny CODE, /answer CODE ANSWER or /revoke as text. Add task or 30m to /approve CODE only when offered.",
 			None:    "No active run could be verified in this DM.",
 			Failed:  "Unable to stop. Check the task in Multica.",
 			Stopped: "Stop requested. Queued messages and completed changes are retained.",
 			Expired: "Request missing, expired or already handled.",
 			Denied:  "Decline recorded.", Approved: "One approval recorded.", Answered: "Answer recorded.",
-			Browser: "Browser MCP requests a single action",
-			Command: "Codex requests command execution", Files: "Codex requests file changes", Permissions: "Codex requests permissions for this turn", Question: "Codex needs your input",
+			Browser:       "Browser MCP request",
+			BrowserRun:    "\n\nYou can let this MCP server list or switch tabs and read page snapshots. This may expose other signed-in sites. Clicks and navigation still need approval. Send /revoke to end access.\nThis run (up to 24 hours)\n/approve %s task",
+			BrowserTimed:  "\n30 minutes (includes new runs in this conversation on this runtime)\n/approve %s 30m",
+			ApprovedRun:   "Tab listing, switching and page snapshots allowed for this MCP server during this run for up to 24 hours. Send /revoke to end access.",
+			ApprovedTimed: "Tab listing, switching and page snapshots allowed for this MCP server for 30 minutes, including new runs in this conversation on this runtime. Send /revoke to end access.",
+			Revoked:       "Browser grants revoked for this DM. Actions already started are unaffected.",
+			Command:       "Codex requests command execution", Files: "Codex requests file changes", Permissions: "Codex requests permissions for this turn", Question: "Codex needs your input",
 			Ask:    "%s\n%s\nCheck the request and reply within 5 minutes.\n/approve %s\n/deny %s",
 			Choose: "%s\n%s\nReply within 5 minutes.\n/answer %s NUMBER_OR_ANSWER\n/deny %s\nNever send secrets.",
 		},

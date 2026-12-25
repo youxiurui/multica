@@ -2,14 +2,10 @@ package agent
 
 import (
 	"encoding/json"
-	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
-
-var browserServerName = regexp.MustCompile("^[A-Za-z0-9_.-]{1,100}$")
 
 // Only Codex tool confirmations can be answered with a one-shot decision.
 // Never send login URLs, arbitrary server forms, credentials or executable
@@ -33,7 +29,7 @@ func (c *codexClient) browserApproval(raw json.RawMessage) any {
 			NeedsInput bool            `json:"codex_requires_user_input"`
 		} `json:"_meta"`
 	}
-	if json.Unmarshal(raw, &req) != nil || !browserServerName.MatchString(req.ServerName) ||
+	if json.Unmarshal(raw, &req) != nil || !protocol.ValidBrowserServerName(req.ServerName) ||
 		(req.Mode != "" && req.Mode != "form") || req.URL != "" || req.Meta.Kind != "mcp_tool_call" || req.Meta.NeedsInput {
 		return decline
 	}
@@ -68,13 +64,16 @@ func (c *codexClient) browserApproval(raw json.RawMessage) any {
 			return decline
 		}
 	}
-	// Preserve the original JSON values, including numeric precision, and
-	// escape control characters so arguments cannot inject a second prompt.
-	detail := fmt.Sprintf("MCP=%s\ntool=%s\nargs=%s", req.ServerName, req.Meta.Tool, req.Meta.Params)
-	if req.Message != "" {
-		detail += fmt.Sprintf("\nmessage=%q", req.Message)
+	call := protocol.BrowserCall{Server: req.ServerName, Tool: req.Meta.Tool, Params: req.Meta.Params, Message: req.Message}
+	in := protocol.TaskInteraction{Kind: "browser", Detail: call.Detail()}
+	if in.Detail == "" || len(in.Detail) > 2600 {
+		return decline
 	}
-	if len(detail) > 2600 || c.cfg.CodexInteraction(protocol.TaskInteraction{Kind: "browser", Detail: detail}).Decision != "approve" {
+	if call.Reusable() {
+		in.Browser = &call
+	}
+	// The backend rechecks grants for every call. Never persist one in Codex.
+	if c.cfg.CodexInteraction(in).Decision != "approve" {
 		return decline
 	}
 	return map[string]any{"action": "accept", "content": map[string]any{}, "_meta": nil}

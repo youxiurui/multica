@@ -111,7 +111,16 @@ In private chats, installers with access to tool details see short explanations 
 
 In the linked WeCom DM, the installer can send `/stop` to stop the current run. Queued messages and completed changes remain. Update both the backend and daemon for Codex permission requests and structured questions. Reply by text within five minutes using `/approve CODE`, `/deny CODE` or `/answer CODE NUMBER_OR_ANSWER`. Codes work once. Actions already allowed by the sandbox may run without a prompt. Never send secrets. Requests live in memory on one backend instance and expire without approval on restart or timeout.
 
-In that DM you can approve once or decline supported browser MCP requests from Codex, such as listing or switching tabs. Login, form input and arbitrary scripts are excluded. Approval leaves site permissions unchanged. Detailed mode retains a redacted activity log after the answer, keeping the beginning and end of long runs. The log excludes page contents and private model reasoning.
+For browser MCP requests from Codex, `/approve CODE` approves one action and `/deny CODE` declines it. If the prompt offers repeat access, you can choose how long it lasts.
+
+- `/approve CODE task` applies only to the current run, for up to 24 hours.
+- `/approve CODE 30m` covers this run and runs created in the next 30 minutes. Access expires 30 minutes after approval and requires the same linked WeCom DM, Multica conversation and runtime. Automatic retries need fresh approval.
+
+Both options let the same MCP server list tabs, switch tabs by index and read page snapshots. This can expose pages on other sites where you’re signed in. Clicks, opening URLs, screenshots, logs and system commands need separate approval. You can’t approve sign-in, form input or arbitrary scripts here. Site permissions stay unchanged.
+
+Send `/revoke` in the DM to revoke repeat access even between runs. A successful `/stop` or a backend restart also clears it.
+
+Detailed mode retains a redacted activity log after the answer, keeping the beginning and end of long runs. The log excludes page contents and private model reasoning.
 
 These keys encrypt stored Bot credentials. See [Environment variables](/environment-variables) for how to generate, store, and rotate them. Multica Cloud already has this configured.
 
