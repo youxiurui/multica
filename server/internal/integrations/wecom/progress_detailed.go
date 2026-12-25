@@ -17,13 +17,20 @@ import (
 )
 
 // Unknown modes keep the original, narrower transcript projection.
-func detailedProgress() bool {
+func progressMode() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("MULTICA_WECOM_PROGRESS_MODE"))) {
 	case "", "detailed":
-		return true
+		return "detailed"
+	case "live":
+		return "live"
 	}
-	return false
+	return "compact"
 }
+
+// Some clients render accepted frames without a fold. Keep their live
+// updates and chat link while omitting the final activity altogether.
+func detailedProgress() bool  { return progressMode() != "compact" }
+func showFinalActivity() bool { return progressMode() == "detailed" }
 
 func progressChatLink(ctx context.Context, q transcriptLookup, h streamHandle, workspace, session pgtype.UUID) string {
 	if !detailedProgress() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || !workspace.Valid || !session.Valid {
@@ -45,6 +52,10 @@ func progressChatLink(ctx context.Context, q transcriptLookup, h streamHandle, w
 	}
 	return fmt.Sprintf("[%s](%s/%s/chat?session=%s)", copyFor(h.Locale).Progress.ResultLink, base, segment, util.UUIDToString(session))
 }
+
+// Codex emits this UI marker as commentary. Match the complete directive
+// after joining fragments, before the public note is compacted or truncated.
+var browserCompleteMarker = regexp.MustCompile(`::browser-complete\{title="([^"\\\r\n]|\\.)*"\}`)
 
 // Read only on the owning replica, after the per-round permission check.
 // Plain text alone never triggers a read. A tool invocation commits its
@@ -86,7 +97,7 @@ func readBubbleSteps(ctx context.Context, q transcriptLookup, id pgtype.UUID, af
 		// A tool's public preamble may be followed by a plan or summary
 		// event. Keep it until the tool call commits it.
 		if r.Type == "tool_use" && note.Len() > 0 && note.Len() <= maxNoteBytes {
-			if text := safeFragment(note.String()); text != "" {
+			if text := safeFragment(browserCompleteMarker.ReplaceAllString(note.String(), " ")); text != "" {
 				steps = append(steps, progressStep{kind: progressSummary, arg: fmt.Sprintf(c.Progress.Note, text)})
 			}
 		}

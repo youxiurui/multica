@@ -16,8 +16,30 @@ import (
 func TestClosingFrameWithNothingVisibleIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, content := range []string{"", "   ", "\n\t ", "\r\n", " \t"} {
-		if _, err := respondStreamBody("S1", content, true); err == nil {
-			t.Errorf("closing frame with content %q was accepted; WeCom discards it and the bubble spins forever", content)
+		for _, activity := range []string{"", "record"} {
+			if _, err := respondStreamBody(streamHandle{StreamID: "S1", activity: activity}, content, true); err == nil {
+				t.Errorf("closing frame with content %q was accepted; WeCom discards it and the bubble spins forever", content)
+			}
+		}
+	}
+}
+
+func TestClosingActivityFitsAfterDefusingBothInputs(t *testing.T) {
+	t.Parallel()
+	h := streamHandle{StreamID: "S1", activity: "step </THINK> <think> end"}
+	fold := "<think>" + defuseThinkTags(h.activity) + "</think>\n\n"
+	answer := "<think>answer</think>"
+	answer += strings.Repeat("a", streamContentLimit-len(fold)-len(defuseThinkTags(answer)))
+	for _, tc := range []struct{ input, want string }{
+		{answer, fold + defuseThinkTags(answer)},
+		{answer + "b", defuseThinkTags(answer) + "b"},
+	} {
+		body, err := respondStreamBody(h, tc.input, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := body["stream"].(map[string]any)["content"].(string); got != tc.want || len(got) > streamContentLimit {
+			t.Fatalf("closing frame has %d bytes, want %d including complete visible answer", len(got), len(tc.want))
 		}
 	}
 }

@@ -81,12 +81,12 @@ func TestAFrameAfterTheClosingFrameNeverReachesTheWire(t *testing.T) {
 	sender := conn.autoAck(newWSSender(conn, nil))
 	const reqID = "REQ-2"
 
-	if err := sender.respondStream(context.Background(), reqID, "S-2", "the answer", true); err != nil {
+	if err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-2"}, "the answer", true); err != nil {
 		t.Fatalf("closing frame: %v", err)
 	}
 	before := len(conn.frames)
 
-	err := sender.respondStream(context.Background(), reqID, "S-2", "a straggling refresh", false)
+	err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-2"}, "a straggling refresh", false)
 	if !errors.Is(err, errStreamSuperseded) {
 		t.Fatalf("a frame written after the seal reported %v, want errStreamSuperseded", err)
 	}
@@ -110,13 +110,13 @@ func TestTheClosingFrameWaitsForTheUnackedOpeningFrame(t *testing.T) {
 
 	opening := make(chan error, 1)
 	go func() {
-		opening <- sender.respondStream(context.Background(), reqID, "S-3", streamThinkingPlaceholder, false)
+		opening <- sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-3"}, streamThinkingPlaceholder, false)
 	}()
 	waitForFrames(t, conn, 1)
 
 	closing := make(chan error, 1)
 	go func() {
-		closing <- sender.respondStream(context.Background(), reqID, "S-3", "the answer", true)
+		closing <- sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-3"}, "the answer", true)
 	}()
 
 	// While the opening frame's verdict is outstanding the answer stays off
@@ -170,11 +170,11 @@ func TestANonFinalFrameYieldsToOneStillAwaitingItsVerdict(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		first <- sender.respondStream(context.Background(), reqID, "S-4", streamThinkingPlaceholder, false)
+		first <- sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-4"}, streamThinkingPlaceholder, false)
 	}()
 	waitForFrames(t, conn, 1)
 
-	if err := sender.respondStream(context.Background(), reqID, "S-4", "another non-final frame", false); !errors.Is(err, errStreamBusy) {
+	if err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-4"}, "another non-final frame", false); !errors.Is(err, errStreamBusy) {
 		t.Fatalf("second non-final frame reported %v, want errStreamBusy", err)
 	}
 	if n := conn.count(); n != 1 {
@@ -199,7 +199,7 @@ func TestAFailedWriteGivesBackItsPlaceInTheOrder(t *testing.T) {
 	sender.ackTimeout = 50 * time.Millisecond
 	const reqID = "REQ-5"
 
-	if err := sender.respondStream(context.Background(), reqID, "S-5", streamThinkingPlaceholder, false); err == nil {
+	if err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-5"}, streamThinkingPlaceholder, false); err == nil {
 		t.Fatal("a write that failed reported success")
 	}
 	sender.ackMu.Lock()
@@ -224,7 +224,7 @@ func TestAWriteTheSocketMayHaveTakenKeepsItsPlaceInTheOrder(t *testing.T) {
 	sender.ackTimeout = 50 * time.Millisecond
 	const reqID = "REQ-5W"
 
-	err := sender.respondStream(context.Background(), reqID, "S-5W", streamThinkingPlaceholder, false)
+	err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-5W"}, streamThinkingPlaceholder, false)
 	if !errors.Is(err, errWriteAttempted) {
 		t.Fatalf("respondStream returned %v, want it wrapped in errWriteAttempted", err)
 	}
@@ -344,11 +344,11 @@ func TestNoFrameIsWrittenWhileTheServerStillOwesAVerdict(t *testing.T) {
 	// The opening frame is abandoned by its caller — on the reply path that is
 	// the router's replyTimeout, 2500ms, well under ackTimeout, so it happens
 	// on an ordinary turn rather than a slow one. Its verdict never arrives.
-	if err := sender.respondStream(context.Background(), reqID, "S-1", streamThinkingPlaceholder, false); !errors.Is(err, errStreamAckTimeout) {
+	if err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-1"}, streamThinkingPlaceholder, false); !errors.Is(err, errStreamAckTimeout) {
 		t.Fatalf("opening frame: got %v, want errStreamAckTimeout", err)
 	}
 
-	err := sender.respondStream(context.Background(), reqID, "S-1", "the agent reply", true)
+	err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-1"}, "the agent reply", true)
 	if err == nil {
 		t.Fatal("the closing frame reported success while the server still owed a verdict: whatever ack arrives next would have been read as its own")
 	}
@@ -370,7 +370,7 @@ func TestTheClosingFrameGoesOutOnceTheOwedVerdictArrives(t *testing.T) {
 	sender.ackTimeout = 2 * time.Second
 	const reqID = "REQ-SETTLED"
 
-	if err := sender.respondStream(context.Background(), reqID, "S-1", streamThinkingPlaceholder, false); err == nil {
+	if err := sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-1"}, streamThinkingPlaceholder, false); err == nil {
 		t.Fatal("the opening frame should have timed out")
 	}
 	// The opener's verdict lands after its caller gave up. Nobody reads it;
@@ -379,7 +379,7 @@ func TestTheClosingFrameGoesOutOnceTheOwedVerdictArrives(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- sender.respondStream(context.Background(), reqID, "S-1", "the agent reply", true)
+		done <- sender.respondStream(context.Background(), streamHandle{ReqID: reqID, StreamID: "S-1"}, "the agent reply", true)
 	}()
 	waitForFrames(t, conn, 2)
 	sender.deliverAck(reqID, errcodeStreamExpired, "stream expired")
@@ -455,7 +455,7 @@ func TestARewriteReadsItsOwnVerdictDespiteTheDebtThatLetItOut(t *testing.T) {
 	// A frame goes out and its verdict never comes: sent=1, acked=0 forever.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := sender.respondStream(ctx, reqID, streamID, "first", true); !errors.Is(err, errStreamAckTimeout) &&
+	if err := sender.respondStream(ctx, streamHandle{ReqID: reqID, StreamID: streamID}, "first", true); !errors.Is(err, errStreamAckTimeout) &&
 		!errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("the abandoned frame returned %v, want it to give up waiting", err)
 	}
@@ -472,7 +472,7 @@ func TestARewriteReadsItsOwnVerdictDespiteTheDebtThatLetItOut(t *testing.T) {
 	// reconnects. The server refuses it, with words.
 	done := make(chan error, 1)
 	go func() {
-		done <- sender.respondStreamRewrite(context.Background(), reqID, streamID, "first", true)
+		done <- sender.respondStreamRewrite(context.Background(), streamHandle{ReqID: reqID, StreamID: streamID}, "first", true)
 	}()
 	// Wait for the frame to be STAMPED — seq is set inside the writer, after
 	// the waiter is registered — and only then read the verdict it may match.

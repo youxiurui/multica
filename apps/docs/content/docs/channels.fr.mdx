@@ -124,7 +124,7 @@ Les captures d’écran, la consultation des journaux et les commandes système 
 
 Envoyez `/revoke` dans cette conversation privée pour révoquer ces autorisations, même entre deux exécutions. Elles expirent aussi lorsque `/stop` interrompt l’exécution ou que le serveur redémarre.
 
-Le mode détaillé conserve après la réponse un journal expurgé, limité au début et à la fin pour les longues exécutions. Il exclut le contenu des pages et le raisonnement interne du modèle.
+Le mode détaillé affiche la progression en temps réel dans les conversations privées WeCom. À la fin de l’exécution, le journal d’activité expurgé apparaît dans la section repliable de WeCom. La possibilité de la replier dépend du client. La réponse et le lien éventuel vers la conversation restent en dehors de cette section. Multica omet le journal si la réponse est envoyée sous forme de message ordinaire, si elle est fractionnée ou si la place manque. Seuls le début et la fin des longs journaux sont conservés. Les journaux excluent la sortie brute, le contenu des pages et le raisonnement interne du modèle. Si le client affiche tout le journal, définissez `MULTICA_WECOM_PROGRESS_MODE=live` pour conserver la progression en direct et le lien vers la conversation sans joindre le journal à la réponse.
 
 Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
 

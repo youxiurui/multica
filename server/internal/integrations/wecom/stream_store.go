@@ -101,6 +101,9 @@ type streamHandle struct {
 	// Set only for an authorized direct chat at ingest.
 	chatLink string
 
+	// Only set on the local copy taken for a final answer, never on live frames.
+	activity string
+
 	// ReqID is the aibot_msg_callback's req_id. WeCom refuses a stream frame
 	// carrying any other value, including a req_id from an event callback
 	// (errcode 846605). Each round's bubble runs on the req_id of the message

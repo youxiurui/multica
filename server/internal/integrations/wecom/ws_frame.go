@@ -1161,8 +1161,8 @@ func streamUnusable(err error) bool {
 // wire format: WeCom ignores content with nothing visible in it, so a closing
 // frame of spaces closes nothing and leaves the user with a bubble that spins
 // forever. Refusing here means every caller inherits the check.
-func respondStreamBody(streamID, content string, finish bool) (map[string]any, error) {
-	if streamID == "" {
+func respondStreamBody(h streamHandle, content string, finish bool) (map[string]any, error) {
+	if h.StreamID == "" {
 		return nil, errors.New("wecom: stream frame requires a stream id")
 	}
 	if finish {
@@ -1172,10 +1172,18 @@ func respondStreamBody(streamID, content string, finish bool) (map[string]any, e
 	if finish && !hasVisibleChar(content) {
 		return nil, errors.New("wecom: closing stream frame needs visible content")
 	}
+	// Only the server supplies the wrapper. Neutralize both inputs separately,
+	// then add the fold whole or omit it so it can never displace the answer.
+	if finish && h.activity != "" {
+		fold := "<think>" + defuseThinkTags(strings.TrimSpace(h.activity)) + "</think>\n\n"
+		if len(fold)+len(content) <= streamContentLimit {
+			content = fold + content
+		}
+	}
 	return map[string]any{
 		"msgtype": "stream",
 		"stream": map[string]any{
-			"id":      streamID,
+			"id":      h.StreamID,
 			"finish":  finish,
 			"content": content,
 		},

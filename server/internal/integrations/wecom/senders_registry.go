@@ -147,7 +147,7 @@ func (r *sendersRegistry) stream(ctx context.Context, h streamHandle, content st
 	if sender == nil {
 		return errNoLiveConnection
 	}
-	return sender.respondStream(ctx, h.ReqID, h.StreamID, content, finish)
+	return sender.respondStream(ctx, h, content, finish)
 }
 
 // streamRewrite is stream for a frame already written once — seal's retry.
@@ -158,7 +158,7 @@ func (r *sendersRegistry) streamRewrite(ctx context.Context, h streamHandle, con
 	if sender == nil {
 		return errNoLiveConnection
 	}
-	return sender.respondStreamRewrite(ctx, h.ReqID, h.StreamID, content, finish)
+	return sender.respondStreamRewrite(ctx, h, content, finish)
 }
 
 // recordEnding counts how a bubble ended — BOTH halves, recorded on this one

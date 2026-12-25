@@ -412,13 +412,15 @@ func (o *Outbound) deliverAnswer(ctx context.Context, e events.Event, taskID pgt
 		// it is nowhere the reader can get to. So the bubble carries what one
 		// frame holds and the remainder follows as ordinary messages, split and
 		// numbered the way sendTextCtx splits an answer with no bubble.
-		if !ownerUnknown {
-			text += t.finalActivity(ctx, o.q, taskID)
-		}
 		if t.Handle.chatLink != "" {
 			text += "\n\n" + copyFor(t.Handle.Locale).Progress.ReplyDone + " · " + t.Handle.chatLink
 		}
 		head, rest := splitForBubble(text)
+		// Keep history out of the answer, split pieces and plain-message fallback.
+		// Only the closing frame can render the optional fold.
+		if !ownerUnknown && len(rest) == 0 {
+			t.Handle.activity = t.finalActivity(ctx, o.q, taskID)
+		}
 		sealErr := o.finishStream(ctx, t.Handle, head)
 		switch classifySeal(sealErr) {
 		case sealOnScreen:

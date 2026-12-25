@@ -124,7 +124,7 @@ Screenshots, reading logs and system commands still need separate approval. You 
 
 Send `/revoke` in the DM to revoke repeat access even between runs. A successful `/stop` or a backend restart also clears it.
 
-Detailed mode retains a redacted activity log after the answer, keeping the beginning and end of long runs. The log excludes page contents and private model reasoning.
+Detailed mode shows live progress in WeCom DMs. When a run ends, the final reply puts the redacted activity log in WeCom’s native collapsible section. Whether it collapses depends on your client. The answer and any chat link stay outside that section. Multica omits the log if it falls back to a regular message, splits the reply or runs out of space. Long logs keep the beginning and end. Logs exclude raw output, page contents and private model reasoning. If a client shows the entire log, set `MULTICA_WECOM_PROGRESS_MODE=live` to keep live progress and the chat link without the final log.
 
 These keys encrypt stored Bot credentials. See [Environment variables](/environment-variables) for how to generate, store, and rotate them. Multica Cloud already has this configured.
 

@@ -855,8 +855,8 @@ func (s *wsSender) request(ctx context.Context, cmd string, body map[string]any)
 // of the aibot_msg_callback that opened the turn, or the server refuses it
 // (846605). streamID is ours — reuse it to replace the bubble's body, and set
 // finish once the content is final.
-func (s *wsSender) respondStream(ctx context.Context, reqID, streamID, content string, finish bool) error {
-	return s.respondStreamFrame(ctx, reqID, streamID, content, finish, false)
+func (s *wsSender) respondStream(ctx context.Context, h streamHandle, content string, finish bool) error {
+	return s.respondStreamFrame(ctx, h, content, finish, false)
 }
 
 // respondStreamRewrite writes a frame this sender has already written once —
@@ -870,18 +870,19 @@ func (s *wsSender) respondStream(ctx context.Context, reqID, streamID, content s
 // it reports the same outcome. Blocking the retry instead would leave a
 // written frame unanswered and the answer resent as a plain message, which is
 // the duplicate this whole path exists to avoid.
-func (s *wsSender) respondStreamRewrite(ctx context.Context, reqID, streamID, content string, finish bool) error {
-	return s.respondStreamFrame(ctx, reqID, streamID, content, finish, true)
+func (s *wsSender) respondStreamRewrite(ctx context.Context, h streamHandle, content string, finish bool) error {
+	return s.respondStreamFrame(ctx, h, content, finish, true)
 }
 
-func (s *wsSender) respondStreamFrame(ctx context.Context, reqID, streamID, content string, finish, rewrite bool) error {
+func (s *wsSender) respondStreamFrame(ctx context.Context, h streamHandle, content string, finish, rewrite bool) error {
+	reqID, streamID := h.ReqID, h.StreamID
 	if reqID == "" {
 		return errors.New("wecom: stream frame requires the callback req_id")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	body, err := respondStreamBody(streamID, content, finish)
+	body, err := respondStreamBody(h, content, finish)
 	if err != nil {
 		return err
 	}

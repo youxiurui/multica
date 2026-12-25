@@ -121,3 +121,22 @@ func TestWeComDetailChatLink(t *testing.T) {
 		t.Fatal("link in compact mode")
 	}
 }
+
+func TestBrowserCompleteMarkerHiddenInProgressAndFinalFold(t *testing.T) {
+	t.Setenv("MULTICA_WECOM_PROGRESS_MODE", "detailed")
+	rig := newProgressRig(t)
+	rig.running(t, "REQ-A", "task-1")
+	for _, part := range []string{"Checking results.\n::browser-com", `plete{title="Checked \"page\""}`} {
+		rig.report(t, "task-1", protocol.TaskMessagePayload{Type: "text", Content: part})
+	}
+	rig.toolCall(t, "task-1", "browser_tabs", nil)
+	live := rig.lastRefresh(t)
+	rig.answer(t, "Result", "task-1")
+	frames := rig.conn.streamFrames(t)
+	final, _ := frames[len(frames)-1]["content"].(string)
+	for _, body := range []string{live, final} {
+		if strings.Contains(body, "browser-complete") || strings.Contains(body, "Checked") || !strings.Contains(body, "Checking results.") {
+			t.Fatalf("unexpected browser commentary %q", body)
+		}
+	}
+}

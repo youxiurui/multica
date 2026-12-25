@@ -124,7 +124,7 @@ Capturas de tela, leitura de logs e comandos do sistema exigem autorização sep
 
 Envie `/revoke` nessa conversa privada para revogar essas autorizações, mesmo entre execuções. Elas também expiram quando `/stop` interrompe a execução ou o servidor reinicia.
 
-O modo detalhado mantém um registro de atividades com dados sensíveis ocultos após a resposta, preservando o início e o fim de registros longos. O registro exclui o conteúdo das páginas e o raciocínio interno do modelo.
+O modo detalhado mostra o progresso em tempo real nas conversas privadas do WeCom. Ao fim da execução, o registro de atividades com dados sensíveis ocultos aparece na seção recolhível do WeCom. A opção de recolher a seção depende do cliente. A resposta e o link para a conversa, quando disponível, ficam fora dessa seção. O Multica omite o registro se precisar usar uma mensagem comum ou dividir a resposta, ou se faltar espaço. Registros longos mantêm apenas o início e o fim. O registro exclui a saída bruta, o conteúdo das páginas e o raciocínio interno do modelo. Se o cliente exibir todo o histórico, defina `MULTICA_WECOM_PROGRESS_MODE=live` para manter o progresso em tempo real e o link da conversa sem incluir o histórico na resposta.
 
 Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
 

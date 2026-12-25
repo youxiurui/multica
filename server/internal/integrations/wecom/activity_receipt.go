@@ -3,11 +3,12 @@ package wecom
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/util"
-	"strings"
 )
 
 // Browser arguments may contain page contents, scripts or a signed URL.
@@ -68,7 +69,7 @@ func (a *activityHistory) add(line string) {
 // progress read, and never fetch the whole transcript at the end of a run.
 func (t roundTurn) finalActivity(ctx context.Context, source outboundQueries, task pgtype.UUID) string {
 	h, f := t.Handle, t.feed
-	if f == nil || !task.Valid || !detailedProgress() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || h.Unusable {
+	if f == nil || !task.Valid || !showFinalActivity() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || h.Unusable {
 		return ""
 	}
 	f.mu.Lock()
@@ -89,7 +90,7 @@ func (t roundTurn) finalActivity(ctx context.Context, source outboundQueries, ta
 }
 
 func (f *progressFeed) receipt(h streamHandle) string {
-	if f == nil || !detailedProgress() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || h.Unusable {
+	if f == nil || !showFinalActivity() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || h.Unusable {
 		return ""
 	}
 	f.mu.Lock()

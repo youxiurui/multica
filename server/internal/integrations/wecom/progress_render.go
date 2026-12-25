@@ -859,7 +859,7 @@ func (f *progressFeed) fold(step progressStep, c copyPack, level progressLevel) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dirty = true
-	if detailedProgress() && step.kind != progressThinking && step.kind != progressStarting {
+	if showFinalActivity() && step.kind != progressThinking && step.kind != progressStarting {
 		f.history.add(text)
 	}
 	switch {
