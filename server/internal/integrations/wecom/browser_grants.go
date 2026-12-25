@@ -13,7 +13,25 @@ type browserGrantKey struct {
 	server string
 }
 
+// The options that were offered for a particular validated request. Only
+// read calls may use the task/30m modes. Automation is always opt-in.
+type browserAccess struct {
+	server           string
+	read, automation bool
+}
+
+func (a browserAccess) permits(mode string) bool {
+	switch mode {
+	case "auto":
+		return a.automation
+	case "task", "30m":
+		return a.read
+	}
+	return false
+}
+
 type browserGrant struct {
+	mode            string
 	origin          pgtype.UUID
 	issued, expires time.Time
 }
@@ -30,20 +48,22 @@ func (s controlScope) browserKey(server string, timed bool) browserGrantKey {
 	return browserGrantKey{s, server}
 }
 
-func (c *Controls) grantedLocked(s controlScope, server string) bool {
+func (c *Controls) grantedLocked(s controlScope, access browserAccess) bool {
 	now := time.Now()
-	if now.Before(c.grants[s.browserKey(server, false)].expires) {
+	run := c.grants[s.browserKey(access.server, false)]
+	if now.Before(run.expires) && access.permits(run.mode) {
 		return true
 	}
-	if !s.timedBrowserScope() {
+	if !access.read || !s.timedBrowserScope() {
 		return false
 	}
-	g := c.grants[s.browserKey(server, true)]
+	g := c.grants[s.browserKey(access.server, true)]
 	// Never include an earlier queued run in a later authorization.
 	return now.Before(g.expires) && (s.task == g.origin || s.createdAt.After(g.issued))
 }
 
-func (c *Controls) grantLocked(s controlScope, server string, timed bool) {
+func (c *Controls) grantLocked(s controlScope, server, mode string) {
+	timed := mode == "30m"
 	// Every exchange still requires the live head run. Bound retention even
 	// if a terminal event is lost or this private chat is never used again.
 	ttl := 24 * time.Hour
@@ -52,7 +72,7 @@ func (c *Controls) grantLocked(s controlScope, server string, timed bool) {
 	}
 	now := time.Now()
 	key := s.browserKey(server, timed)
-	g := browserGrant{origin: s.task, issued: now, expires: now.Add(ttl)}
+	g := browserGrant{mode: mode, origin: s.task, issued: now, expires: now.Add(ttl)}
 	c.grants[key] = g
 	time.AfterFunc(ttl, func() {
 		c.mu.Lock()
@@ -61,10 +81,10 @@ func (c *Controls) grantLocked(s controlScope, server string, timed bool) {
 			delete(c.grants, key)
 		}
 	})
-	// A single scoped approval also settles equivalent reads already in
+	// A single scoped approval also settles eligible requests already in
 	// flight. A prior denial or explicit one-shot decision always wins.
 	for _, r := range c.pending {
-		if r.scope == s && r.browserServer == server && r.decision.Decision == "" && now.Before(r.expires) {
+		if r.scope == s && r.browser.server == server && r.browser.permits(mode) && r.decision.Decision == "" && now.Before(r.expires) {
 			r.viaGrant = true
 			r.decision.Decision = "approve"
 		}

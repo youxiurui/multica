@@ -2615,9 +2615,12 @@ func describeCodexSemanticActivity(msg Message) string {
 type codexClient struct {
 	// Accessed only by the serialized notification/request reader.
 	interactionFiles map[string]string
-	cfg              Config
-	stdin            interface{ Write([]byte) (int, error) }
-	mu               sync.Mutex
+	// Queue browser approvals separately so a burst can share the first
+	// grant without blocking the RPC reader or the interruption path.
+	browserApprovalMu sync.Mutex
+	cfg               Config
+	stdin             interface{ Write([]byte) (int, error) }
+	mu                sync.Mutex
 	// hookMu serializes turn-state attachment/detachment on pooled warm clients
 	// against the persistent stdout reader goroutine's notification dispatch.
 	hookMu                 sync.Mutex

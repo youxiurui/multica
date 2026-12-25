@@ -58,6 +58,12 @@ func (c *codexClient) browserApproval(raw json.RawMessage) any {
 			return decline
 		}
 	}
+	if rawURL, ok := args["url"]; ok {
+		var address string
+		if json.Unmarshal(rawURL, &address) != nil || !protocol.ValidBrowserHTTPURL(address) {
+			return decline
+		}
+	}
 	for name := range args {
 		switch strings.ToLower(name) {
 		case "password", "token", "secret", "cookie", "authorization", "headers", "code", "script", "function":
@@ -69,8 +75,10 @@ func (c *codexClient) browserApproval(raw json.RawMessage) any {
 	if in.Detail == "" || len(in.Detail) > 2600 {
 		return decline
 	}
-	if call.Reusable() {
-		in.Browser = &call
+	if call.Automatable() {
+		in.BrowserAutomation = &call
+		c.browserApprovalMu.Lock()
+		defer c.browserApprovalMu.Unlock()
 	}
 	// The backend rechecks grants for every call. Never persist one in Codex.
 	if c.cfg.CodexInteraction(in).Decision != "approve" {

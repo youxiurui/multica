@@ -111,12 +111,16 @@ En privé, la personne qui a installé le bot et peut consulter les détails des
 
 Dans la conversation privée WeCom liée, la personne qui a installé le robot peut envoyer `/stop` pour arrêter l’exécution en cours. Les messages en attente et les modifications restent en place. Après la mise à jour du serveur et du daemon, répondez aux demandes d’autorisation et questions structurées de Codex sous cinq minutes avec `/approve CODE`, `/deny CODE` ou `/answer CODE NUMÉRO_OU_RÉPONSE`. Le code est à usage unique. Le bac à sable peut déjà autoriser certaines actions. Ne partagez aucun secret. Une seule instance conserve les demandes en mémoire. Elles expirent sans autorisation au redémarrage ou à la fin du délai.
 
-Pour les demandes MCP de Codex dans le navigateur, `/approve CODE` autorise une seule action et `/deny CODE` la refuse. Si la demande propose les options suivantes, vous pouvez choisir la durée de l’autorisation.
+Pour les demandes MCP de Codex dans le navigateur, `/approve CODE` autorise une seule action et `/deny CODE` la refuse. Si la demande le propose, choisissez les actions à autoriser et la durée de l’autorisation.
 
 - `/approve CODE task` ne vaut que pour l’exécution en cours, pendant 24 heures au maximum.
 - `/approve CODE 30m` vaut 30 minutes à compter de l’approbation et couvre aussi les exécutions créées après celle-ci. La conversation privée WeCom liée, la conversation Multica et l’environnement d’exécution doivent rester les mêmes. Les nouvelles tentatives automatiques nécessitent une nouvelle autorisation.
 
-Ces deux options permettent uniquement au même serveur MCP de lister les onglets, de changer d’onglet par numéro et de lire des instantanés de page. Il peut ainsi lire les pages d’autres sites auxquels vous êtes connecté dans ce navigateur. Les clics, l’ouverture d’URL, les captures d’écran, la consultation des journaux et les commandes système nécessitent une autorisation distincte. Vous ne pouvez pas approuver ici la connexion, la saisie dans des formulaires ou l’exécution de scripts arbitraires. Les droits du site restent inchangés.
+Ces deux options permettent uniquement au même serveur MCP de lister les onglets, de changer d’onglet par numéro et de lire des instantanés de page. Il peut ainsi lire les pages d’autres sites auxquels vous êtes connecté dans ce navigateur.
+
+`/approve CODE auto` permet en plus au même serveur MCP de créer des onglets, d’ouvrir des URL HTTP ou HTTPS, de revenir en arrière, de faire des clics simples, de survoler ou de rechercher des éléments et d’attendre. L’autorisation expire à la fin de l’exécution en cours, au plus tard après 24 heures. Toute nouvelle tentative exige une nouvelle autorisation. Un clic peut envoyer un formulaire, supprimer des données ou lancer une compilation sans autre confirmation.
+
+Les captures d’écran, la consultation des journaux et les commandes système nécessitent une autorisation distincte. Vous ne pouvez pas approuver ici la connexion, la saisie dans des formulaires ou l’exécution de scripts arbitraires. Les droits du site restent inchangés.
 
 Envoyez `/revoke` dans cette conversation privée pour révoquer ces autorisations, même entre deux exécutions. Elles expirent aussi lorsque `/stop` interrompt l’exécution ou que le serveur redémarre.
 

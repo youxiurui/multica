@@ -44,10 +44,71 @@ func TestBrowserCallReusable(t *testing.T) {
 		if got := call.Reusable(); got != tc.want {
 			t.Errorf("%s %s reusable = %t, want %t", tc.tool, tc.params, got, tc.want)
 		}
+		if tc.want && !call.Automatable() {
+			t.Errorf("auto did not include read operation %s %s", tc.tool, tc.params)
+		}
 	}
 	for _, name := range []string{"", "bad\nserver", "with space", strings.Repeat("a", 101)} {
-		if (BrowserCall{Server: name, Tool: "browser_snapshot", Params: json.RawMessage("{}")}).Reusable() {
+		call := BrowserCall{Server: name, Tool: "browser_snapshot", Params: json.RawMessage("{}")}
+		if call.Reusable() || call.Automatable() {
 			t.Errorf("accepted server name %q", name)
+		}
+	}
+}
+
+func TestBrowserCallAutomatable(t *testing.T) {
+	for _, tc := range []struct {
+		tool, params string
+		want         bool
+	}{
+		{"browser_tabs", `{"action":"new"}`, true},
+		{"browser_tabs", `{"action":"new","url":"http://example.org:8080/job/1"}`, true},
+		{"browser_navigate", `{"url":"https://example.org/?page=1&item=2"}`, true},
+		{"browser_navigate_back", `{}`, true},
+		{"browser_click", `{"target":"e125","element":"Show <logs> & details"}`, true},
+		{"browser_click", `{"target":"f1e15","element":"Show build"}`, true},
+		{"browser_hover", `{"ref":"e42"}`, true},
+		{"browser_find", `{"query":"Logs"}`, true},
+		{"browser_find", `{"text":"Logs"}`, true},
+		{"browser_wait_for", `{"time":0.5}`, true},
+		{"browser_wait_for", `{"text":"Complete"}`, true},
+		{"browser_wait_for", `{"textGone":"Loading"}`, true},
+		{"browser_tabs", `{"action":"close","index":1}`, false},
+		{"browser_tabs", `{"action":"new","url":null}`, false},
+		{"browser_tabs", `{"action":"new","url":"javascript:void(0)"}`, false},
+		{"browser_navigate", `{"url":"file:///tmp/file"}`, false},
+		{"browser_navigate", `{"url":"https:///path"}`, false},
+		{"browser_navigate", `{"url":"https://user:pass@example.org/"}`, false},
+		{"browser_navigate", `{"url":"https://example.org/?q=1&%74oken=test"}`, false},
+		{"browser_navigate", `{"url":"https://example.org/#access_token=test"}`, false},
+		{"browser_navigate", `{"url":"https://example.org","headers":{}}`, false},
+		{"browser_navigate_back", `{"script":"test"}`, false},
+		{"browser_click", `{"target":"e1","\u0074arget":"e2"}`, false},
+		{"browser_click", `{"target":"e1","ref":"e2"}`, false},
+		{"browser_click", `{"target":"e1","button":"right"}`, false},
+		{"browser_click", `{"target":"e1","element":null}`, false},
+		{"browser_hover", `{"target":"#page"}`, false},
+		{"browser_find", `{"query":"logs","filename":"out"}`, false},
+		{"browser_wait_for", `{"time":"2"}`, false},
+		{"browser_wait_for", `{"time":-1}`, false},
+		{"browser_wait_for", `{"text":" "}`, false},
+		{"browser_snapshot", `{"filename":"out"}`, false},
+		{"browser_run_code_unsafe", `{"code":"test"}`, false},
+		{"browser_take_screenshot", `{}`, false},
+		{"browser_network_requests", `{}`, false},
+		{"browser_console_messages", `{}`, false},
+	} {
+		call := BrowserCall{Server: "playwright", Tool: tc.tool, Params: json.RawMessage(tc.params)}
+		if call.Reusable() || call.Automatable() != tc.want {
+			t.Errorf("%s %s should be read=false auto=%v", tc.tool, tc.params, tc.want)
+		}
+		if tc.want {
+			in := TaskInteraction{Kind: "browser", Detail: call.Detail(), BrowserAutomation: &call}
+			data, err := json.Marshal(in)
+			var got TaskInteraction
+			if err != nil || json.Unmarshal(data, &got) != nil || got.Browser != nil || got.BrowserAutomation == nil || !got.BrowserAutomation.Automatable() || got.Detail != got.BrowserAutomation.Detail() {
+				t.Errorf("auto call changed in transit: %s", data)
+			}
 		}
 	}
 }

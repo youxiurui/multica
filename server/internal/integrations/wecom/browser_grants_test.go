@@ -25,7 +25,7 @@ func browserScope() controlScope {
 
 func browserRequest(server, tool, args string) protocol.TaskInteraction {
 	b := protocol.BrowserCall{Server: server, Tool: tool, Params: json.RawMessage(args)}
-	return protocol.TaskInteraction{Kind: "browser", Detail: b.Detail(), Browser: &b}
+	return protocol.TaskInteraction{Kind: "browser", Detail: b.Detail(), BrowserAutomation: &b}
 }
 
 func TestBrowserGrantRun(t *testing.T) {
@@ -35,7 +35,7 @@ func TestBrowserGrantRun(t *testing.T) {
 		s := browserScope()
 		list := browserRequest("demo", "browser_tabs", `{"action":"list"}`)
 		code, r, body, err := c.register(s, list, p)
-		if err != nil || !strings.Contains(body, "/approve "+code+" task") || !strings.Contains(body, "/approve "+code+" 30m") || !strings.Contains(body, "/revoke") || strings.Contains(body, r.token) {
+		if err != nil || !strings.Contains(body, "/approve "+code+" auto") || !strings.Contains(body, "/approve "+code+" task") || !strings.Contains(body, "/approve "+code+" 30m") || !strings.Contains(body, "/revoke") || strings.Contains(body, r.token) {
 			t.Fatal("missing scoped commands or token exposed", body, err)
 		}
 		fields := []string{"/approve", code, "task"}
@@ -86,7 +86,7 @@ func TestBrowserGrantOneShot(t *testing.T) {
 		if err != nil || code == "" || strings.Contains(body, "/approve "+code+" task") || strings.Contains(body, "30m") {
 			t.Fatal(kind, err)
 		}
-		for _, mode := range []string{"30m", "task"} {
+		for _, mode := range []string{"30m", "task", "auto"} {
 			if c.decide(s, "/approve", []string{"/approve", code, mode}, p) != p.Usage {
 				t.Fatal("scope widened", kind)
 			}
@@ -100,8 +100,8 @@ func TestBrowserGrantOneShot(t *testing.T) {
 	badText.Detail = "something else"
 	for _, in := range []protocol.TaskInteraction{
 		badKind, badText,
-		browserRequest("demo", "browser_click", `{"target":"e2","element":"Read logs"}`),
-		browserRequest("demo", "browser_tabs", `{"action":"new","url":"https://example.org"}`),
+		browserRequest("demo", "browser_click", `{"target":"e2","script":"untrusted"}`),
+		browserRequest("demo", "browser_tabs", `{"action":"close"}`),
 		browserRequest("demo", "browser_snapshot", `{"filename":"save.txt"}`),
 	} {
 		if _, _, _, err := c.register(s, in, p); err == nil {
@@ -111,10 +111,11 @@ func TestBrowserGrantOneShot(t *testing.T) {
 }
 
 func TestBrowserGrantScopeAndExpiry(t *testing.T) {
-	for _, mode := range []string{"30m", "task"} {
+	for _, mode := range []string{"30m", "task", "auto"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := browserScope()
+				access := browserAccess{server: "demo", read: true, automation: true}
 				p := copyFor(LocaleEn).Control
 				in := browserRequest("demo", "browser_snapshot", `{}`)
 				c := NewControls(nil, nil, nil)
@@ -128,16 +129,16 @@ func TestBrowserGrantScopeAndExpiry(t *testing.T) {
 					ttl = 30 * time.Minute
 				}
 				time.Sleep(ttl - time.Second)
-				if !c.grantedLocked(s, "demo") {
+				if !c.grantedLocked(s, access) {
 					t.Fatal("expired early")
 				}
 				next := s
 				next.task = dbid.NewV7()
-				if c.grantedLocked(next, "demo") {
+				if c.grantedLocked(next, access) {
 					t.Fatal("pre-existing queued run acquired grant")
 				}
 				next.createdAt = time.Now()
-				if c.grantedLocked(next, "demo") != (mode == "30m") {
+				if c.grantedLocked(next, access) != (mode == "30m") {
 					t.Fatal("unexpected scope on new run")
 				}
 				for _, change := range []func(*controlScope){
@@ -150,13 +151,13 @@ func TestBrowserGrantScopeAndExpiry(t *testing.T) {
 				} {
 					other := s
 					change(&other)
-					if c.grantedLocked(other, "demo") {
+					if c.grantedLocked(other, access) {
 						t.Fatal("grant crossed identity, context or retry")
 					}
 				}
 				time.Sleep(time.Second)
 				synctest.Wait()
-				if c.grantedLocked(s, "demo") || c.grantedLocked(next, "demo") || len(c.grants) != 0 {
+				if c.grantedLocked(s, access) || c.grantedLocked(next, access) || len(c.grants) != 0 {
 					t.Fatal("grant survived expiry")
 				}
 			})
@@ -210,7 +211,7 @@ func TestBrowserGrantConcurrentAndRevoke(t *testing.T) {
 	if reply, ok := c.Handle(t.Context(), inst, engine.ResolvedIdentity{UserID: dbid.NewV7()}, msg); !ok || reply != p.Private {
 		t.Fatal("wrong owner")
 	}
-	if !c.grantedLocked(s, "demo") {
+	if !c.grantedLocked(s, browserAccess{server: "demo", read: true, automation: true}) {
 		t.Fatal("cross-DM revocation")
 	}
 	if reply, ok := c.Handle(t.Context(), inst, identity, msg); !ok || reply != p.Revoked {
@@ -248,29 +249,29 @@ func TestBrowserGrantCommands(t *testing.T) {
 	}
 }
 
-// Model a session that follows four links between tab operations. An explicit
-// grant should remove the follow-up tab prompts, never the navigations.
+// Model a session that follows four links between tab operations. Only
+// explicit automation may cover the navigations and clicks.
 func TestBrowserGrantMixedSession(t *testing.T) {
 	list := browserRequest("demo", "browser_tabs", `{"action":"list"}`)
 	selectTab := browserRequest("demo", "browser_tabs", `{"action":"select","index":1}`)
 	open := browserRequest("demo", "browser_tabs", `{"action":"new","url":"https://example.org"}`)
 	click := browserRequest("demo", "browser_click", `{"target":"e5","element":"View results"}`)
-	open.Browser, click.Browser = nil, nil
+	frameClick := browserRequest("demo", "browser_click", `{"target":"f3e318","element":"Open folder"}`)
 	for _, tc := range []struct {
 		mode string
 		want int
-	}{{"", 9}, {"task", 6}, {"30m", 6}} {
+	}{{"", 9}, {"task", 6}, {"30m", 6}, {"auto", 1}} {
 		c := NewControls(nil, nil, nil)
 		p := copyFor(LocaleZhHans).Control
 		s := browserScope()
 		prompts := 0
-		for i, in := range []protocol.TaskInteraction{list, selectTab, open, click, click, click, click, selectTab, list} {
+		for i, in := range []protocol.TaskInteraction{list, selectTab, open, click, frameClick, frameClick, click, selectTab, list} {
 			code, r, _, err := c.register(s, in, p)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if code == "" {
-				if in.Browser == nil || r.decision.Decision != "approve" {
+				if (tc.mode != "auto" && !in.BrowserAutomation.Reusable()) || r.decision.Decision != "approve" {
 					t.Fatal("unexpected automatic decision", i)
 				}
 				continue
@@ -288,5 +289,75 @@ func TestBrowserGrantMixedSession(t *testing.T) {
 		if prompts != tc.want {
 			t.Errorf("mode %q got %d prompts, want %d", tc.mode, prompts, tc.want)
 		}
+	}
+}
+
+func TestBrowserGrantAutomationBoundaries(t *testing.T) {
+	p := copyFor(LocaleEn).Control
+	s := browserScope()
+	c := NewControls(nil, nil, nil)
+	click := browserRequest("demo", "browser_click", `{"target":"f3e101","element":"Open results"}`)
+	list := browserRequest("demo", "browser_tabs", `{"action":"list"}`)
+	code, r, body, err := c.register(s, click, p)
+	if err != nil || !strings.Contains(body, "/approve "+code+" auto") || !strings.Contains(body, "submit forms") || strings.Contains(body, "/approve "+code+" task") || strings.Contains(body, "/approve "+code+" 30m") {
+		t.Fatal("click must only offer explicit automation or one-shot approval", body, err)
+	}
+	for _, mode := range []string{"task", "30m"} {
+		if c.decide(s, "/approve", []string{"/approve", code, mode}, p) != p.Usage {
+			t.Fatal("read grant accepted a click")
+		}
+	}
+	if c.decide(s, "/approve", []string{"/approve", code, "auto"}, p) != p.ApprovedAuto {
+		t.Fatal("automation not granted")
+	}
+	if decision, err := c.poll(s, r.token); err != nil || decision.Decision != "approve" {
+		t.Fatal(decision, err)
+	}
+	if _, next, _, err := c.register(s, list, p); err != nil || next.decision.Decision != "approve" {
+		t.Fatal("missing read authorization")
+	}
+	for _, in := range []protocol.TaskInteraction{
+		{Kind: "command", Detail: "git status"},
+		{Kind: "browser", Detail: "browser_console_messages"},
+		{Kind: "browser", Detail: click.Detail},
+		browserRequest("other", "browser_click", `{"target":"e3"}`),
+	} {
+		if id, _, _, err := c.register(s, in, p); err != nil || id == "" {
+			t.Fatal("unexpected authorization", err)
+		}
+	}
+	c.revoke(controlScope{installation: s.installation, workspace: s.workspace, user: s.user, chat: s.chat, sender: s.sender})
+	if id, _, _, err := c.register(s, click, p); err != nil || id == "" {
+		t.Fatal("revoked click still authorized")
+	}
+}
+
+func TestBrowserGrantOldDaemonAndConcurrentClick(t *testing.T) {
+	s := browserScope()
+	p := copyFor(LocaleZhHans).Control
+	c := NewControls(nil, nil, nil)
+	list := browserRequest("demo", "browser_tabs", `{"action":"list"}`)
+	list.Browser = list.BrowserAutomation
+	if _, _, _, err := c.register(s, list, p); err == nil {
+		t.Fatal("ambiguous payload")
+	}
+	list.BrowserAutomation = nil
+	code, _, body, err := c.register(s, list, p)
+	if err != nil || strings.Contains(body, "/approve "+code+" auto") || c.decide(s, "/approve", []string{"/approve", code, "auto"}, p) != p.Usage {
+		t.Fatal("legacy client offered automation")
+	}
+	click := browserRequest("demo", "browser_click", `{"target":"e33"}`)
+	id, r, _, err := c.register(s, click, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.decide(s, "/approve", []string{"/approve", code, "task"}, p) != p.ApprovedRun {
+		t.Fatal("legacy client lost task mode")
+	}
+	if wait, err := c.poll(s, r.token); err != nil || wait.Decision != "" || wait.Token != r.token {
+		t.Fatal("read approval covered a concurrent click")
+	}
+	if c.decide(s, "/approve", []string{"/approve", id, "auto"}, p) != p.ApprovedAuto {
+		t.Fatal("upgrade to automation failed")
 	}
 }

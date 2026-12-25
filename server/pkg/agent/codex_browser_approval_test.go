@@ -38,24 +38,37 @@ func TestCodexBrowserApproval(t *testing.T) {
 			t.Fatal(pair)
 		}
 	}
+	for _, address := range []string{"javascript:void(0)", "https://user:pass@example.org/", "https://example.org/?page=2&%74oken=test"} {
+		data := strings.Replace(raw, `{"action":"select","index":2}`, `{"action":"new","url":"`+address+`"}`, 1)
+		if run(data) != "decline" {
+			t.Fatal("sensitive or non-HTTP navigation forwarded")
+		}
+	}
 	if len(requests) != 4 {
 		t.Fatal("unsupported request forwarded")
 	}
 	for _, in := range requests {
-		if in.Browser == nil || !in.Browser.Reusable() || in.Detail != in.Browser.Detail() {
+		if in.Browser != nil || in.BrowserAutomation == nil || !in.BrowserAutomation.Reusable() || in.Detail != in.BrowserAutomation.Detail() {
 			t.Fatalf("missing browser metadata: %+v", in)
 		}
 	}
-	for _, tc := range []struct{ tool, params string }{
-		{"browser_tabs", `{"action":"new","url":"https://example.org"}`},
-		{"browser_click", `{"target":"e1","element":"View logs"}`},
-		{"browser_snapshot", `{"filename":"out.txt"}`},
+	for _, tc := range []struct {
+		tool, params string
+		auto         bool
+	}{
+		{"browser_tabs", `{"action":"new","url":"https://example.org"}`, true},
+		{"browser_click", `{"target":"e1","element":"View logs"}`, true},
+		{"browser_click", `{"target":"f2e317","element":"Open details"}`, true},
+		{"browser_snapshot", `{"filename":"out.txt"}`, false},
+		{"browser_network_requests", `{}`, false},
+		{"browser_take_screenshot", `{}`, false},
+		{"browser_console_messages", `{}`, false},
 	} {
 		data := strings.Replace(raw, "browser_tabs", tc.tool, 1)
 		data = strings.Replace(data, `{"action":"select","index":2}`, tc.params, 1)
 		previous := len(requests)
-		if run(data) != "accept" || len(requests) != previous+1 || requests[previous].Browser != nil {
-			t.Fatalf("%s should request one-shot approval", tc.tool)
+		if run(data) != "accept" || len(requests) != previous+1 || requests[previous].Browser != nil || (requests[previous].BrowserAutomation != nil) != tc.auto {
+			t.Fatalf("%s unexpected approval scope", tc.tool)
 		}
 	}
 }

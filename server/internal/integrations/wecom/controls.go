@@ -35,14 +35,14 @@ type controlScope struct {
 }
 
 type pendingControl struct {
-	scope         controlScope
-	token         string
-	question      bool
-	browserServer string
-	viaGrant      bool
-	options       int
-	expires       time.Time
-	decision      protocol.TaskDecision
+	scope    controlScope
+	token    string
+	question bool
+	browser  browserAccess
+	viaGrant bool
+	options  int
+	expires  time.Time
+	decision protocol.TaskDecision
 }
 
 // Controls is shared by the inbound router and the daemon endpoint on a
@@ -180,7 +180,7 @@ func validControlArgs(cmd string, fields []string) bool {
 	case "/answer":
 		return len(fields) >= 3
 	case "/approve":
-		return len(fields) == 2 || (len(fields) == 3 && (fields[2] == "task" || fields[2] == "30m"))
+		return len(fields) == 2 || (len(fields) == 3 && (fields[2] == "task" || fields[2] == "30m" || fields[2] == "auto"))
 	}
 	return false
 }
@@ -201,15 +201,18 @@ func (c *Controls) decide(s controlScope, cmd string, fields []string, p control
 			return p.Usage
 		}
 		if len(fields) != 2 {
-			if !validControlArgs(cmd, fields) || r.browserServer == "" {
+			if len(fields) != 3 || !r.browser.permits(fields[2]) {
 				return p.Usage
 			}
-			timed := fields[2] == "30m"
-			if timed && !s.timedBrowserScope() {
+			mode := fields[2]
+			if mode == "30m" && !s.timedBrowserScope() {
 				return p.Usage
 			}
-			c.grantLocked(s, r.browserServer, timed)
-			if timed {
+			c.grantLocked(s, r.browser.server, mode)
+			switch mode {
+			case "auto":
+				return p.ApprovedAuto
+			case "30m":
 				return p.ApprovedTimed
 			}
 			return p.ApprovedRun
@@ -264,7 +267,7 @@ func (c *Controls) Exchange(ctx context.Context, t db.AgentTaskQueue, in protoco
 		return zero, errInteraction
 	}
 	if in.Token != "" {
-		if in.Kind != "" || in.Detail != "" || len(in.Options) > 0 || in.Browser != nil {
+		if in.Kind != "" || in.Detail != "" || len(in.Options) > 0 || in.Browser != nil || in.BrowserAutomation != nil {
 			return zero, errInteraction
 		}
 		return c.poll(s, in.Token)
@@ -298,22 +301,36 @@ func (c *Controls) register(s controlScope, in protocol.TaskInteraction, p contr
 	if !ok {
 		return "", nil, "", errInteraction
 	}
-	var browserServer string
-	if in.Browser != nil {
-		if in.Kind != "browser" || !in.Browser.Reusable() || in.Detail != in.Browser.Detail() {
+	var access browserAccess
+	if in.Browser != nil || in.BrowserAutomation != nil {
+		if in.Kind != "browser" || (in.Browser != nil && in.BrowserAutomation != nil) {
+			return "", nil, "", errInteraction
+		}
+		b := in.BrowserAutomation
+		if b == nil {
+			b = in.Browser
+		}
+		read := b.Reusable()
+		auto := in.BrowserAutomation != nil
+		if (auto && !b.Automatable()) || (!auto && !read) || in.Detail != b.Detail() {
 			return "", nil, "", errInteraction
 		}
 		if s.runtime.Valid {
-			browserServer = in.Browser.Server
-			body += fmt.Sprintf(p.BrowserRun, code)
-			if s.timedBrowserScope() {
-				body += fmt.Sprintf(p.BrowserTimed, code)
+			access = browserAccess{server: b.Server, read: read, automation: auto}
+			if auto {
+				body += fmt.Sprintf(p.BrowserAuto, code)
+			}
+			if read {
+				body += fmt.Sprintf(p.BrowserRun, code)
+				if s.timedBrowserScope() {
+					body += fmt.Sprintf(p.BrowserTimed, code)
+				}
 			}
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if browserServer != "" && c.grantedLocked(s, browserServer) {
+	if access.server != "" && c.grantedLocked(s, access) {
 		return "", &pendingControl{decision: protocol.TaskDecision{Decision: "approve"}}, "", nil
 	}
 	if c.pending[code] != nil {
@@ -330,7 +347,7 @@ func (c *Controls) register(s controlScope, in protocol.TaskInteraction, p contr
 	}
 	r := &pendingControl{
 		scope: s, token: token, question: in.Kind == "question", options: len(in.Options),
-		browserServer: browserServer, expires: time.Now().Add(5 * time.Minute),
+		browser: access, expires: time.Now().Add(5 * time.Minute),
 	}
 	c.pending[code] = r
 	time.AfterFunc(time.Until(r.expires), func() {

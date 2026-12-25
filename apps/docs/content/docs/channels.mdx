@@ -111,12 +111,16 @@ In private chats, installers with access to tool details see short explanations 
 
 In the linked WeCom DM, the installer can send `/stop` to stop the current run. Queued messages and completed changes remain. Update both the backend and daemon for Codex permission requests and structured questions. Reply by text within five minutes using `/approve CODE`, `/deny CODE` or `/answer CODE NUMBER_OR_ANSWER`. Codes work once. Actions already allowed by the sandbox may run without a prompt. Never send secrets. Requests live in memory on one backend instance and expire without approval on restart or timeout.
 
-For browser MCP requests from Codex, `/approve CODE` approves one action and `/deny CODE` declines it. If the prompt offers repeat access, you can choose how long it lasts.
+For browser MCP requests from Codex, `/approve CODE` approves one action and `/deny CODE` declines it. If the prompt offers repeat access, choose which actions to allow and for how long.
 
 - `/approve CODE task` applies only to the current run, for up to 24 hours.
 - `/approve CODE 30m` covers this run and runs created in the next 30 minutes. Access expires 30 minutes after approval and requires the same linked WeCom DM, Multica conversation and runtime. Automatic retries need fresh approval.
 
-Both options let the same MCP server list tabs, switch tabs by index and read page snapshots. This can expose pages on other sites where you’re signed in. Clicks, opening URLs, screenshots, logs and system commands need separate approval. You can’t approve sign-in, form input or arbitrary scripts here. Site permissions stay unchanged.
+Both options let the same MCP server list tabs, switch tabs by index and read page snapshots. This can expose pages on other sites where you’re signed in.
+
+`/approve CODE auto` lets the same MCP server perform those actions, create tabs, open HTTP or HTTPS URLs, go back, single-click, hover, find elements and wait. It lasts until this run ends, up to 24 hours. Retries need fresh approval. A click can submit a form, delete data or start a build without another prompt.
+
+Screenshots, reading logs and system commands still need separate approval. You can’t approve sign-in, form input or arbitrary scripts here. Site permissions stay unchanged.
 
 Send `/revoke` in the DM to revoke repeat access even between runs. A successful `/stop` or a backend restart also clears it.
 
