@@ -280,6 +280,17 @@
     }
   },
   "list": {
+    "manage": "Manage chats",
+    "mark_all_read": "Mark all as read",
+    "mark_read_failed": "Couldn't mark some chats as read",
+    "bulk_delete": "Bulk delete",
+    "select_all": "Select all",
+    "select_none": "Deselect all",
+    "delete_selected": "Delete ({{total}})",
+    "confirm_delete_body": "This will permanently delete this chat and its messages and stop any unfinished runs. You can't undo this.",
+    "confirm_bulk_title": "Delete selected chats?",
+    "confirm_bulk_body": "This will stop any unfinished runs and permanently delete the selected chats ({{total}}) and their messages. You can't undo this.",
+    "delete_failed": "Couldn't delete some chats. Try again.",
     "typing": "Typing...",
     "failed": "Failed to send",
     "you_prefix": "You: ",

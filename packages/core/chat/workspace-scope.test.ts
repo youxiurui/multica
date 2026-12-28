@@ -35,6 +35,9 @@ function responseBody(path: string, workspaceId: string): unknown {
   switch (path) {
     case "/api/chat/sessions":
       return [session(workspaceId)];
+    case "/api/chat/sessions/s1":
+    case "/api/chat/sessions/s1/read":
+      return {};
     case "/api/chat/pinned-agents":
       return [{ agent_id: `agent-${workspaceId}`, position: 1 }];
     case "/api/chat/pending-tasks":
@@ -91,6 +94,14 @@ afterEach(() => {
 });
 
 describe("chat collection workspace ownership", () => {
+  it("routes session deletes and reads to the workspace that started the batch", async () => {
+    const requestedWorkspaces = stubWorkspaceServer();
+    setCurrentWorkspace("workspace-b", workspaceB);
+    await api.markChatSessionRead("s1", { workspaceId: workspaceA });
+    await api.deleteChatSession("s1", { workspaceId: workspaceA });
+    expect(requestedWorkspaces).toEqual([workspaceA, workspaceA]);
+  });
+
   it("keeps a sessions retry in its original workspace after navigation", async () => {
     const requestedWorkspaces = stubWorkspaceServer(true);
 

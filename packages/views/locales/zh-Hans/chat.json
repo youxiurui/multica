@@ -272,6 +272,17 @@
     }
   },
   "list": {
+    "manage": "管理对话",
+    "mark_all_read": "全部标为已读",
+    "mark_read_failed": "部分对话未能标为已读",
+    "bulk_delete": "批量删除",
+    "select_all": "全选",
+    "select_none": "取消全选",
+    "delete_selected": "删除 ({{total}})",
+    "confirm_delete_body": "将永久删除这条对话及其中的消息，并停止尚未结束的运行。删除后无法恢复。",
+    "confirm_bulk_title": "删除选中的对话？",
+    "confirm_bulk_body": "将停止所选 {{total}} 条对话中尚未结束的运行，并永久删除这些对话及其中的消息。删除后无法恢复。",
+    "delete_failed": "部分对话未能删除，请重试。",
     "typing": "正在输入...",
     "failed": "发送失败",
     "you_prefix": "你：",

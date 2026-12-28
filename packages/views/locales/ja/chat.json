@@ -272,6 +272,17 @@
     }
   },
   "list": {
+    "manage": "チャットを管理",
+    "mark_all_read": "すべて既読にする",
+    "mark_read_failed": "一部のチャットを既読にできませんでした",
+    "bulk_delete": "一括削除",
+    "select_all": "すべて選択",
+    "select_none": "すべて選択解除",
+    "delete_selected": "削除（{{total}} 件）",
+    "confirm_delete_body": "このチャットとメッセージを完全に削除し、未完了の実行を停止します。元に戻すことはできません。",
+    "confirm_bulk_title": "選択したチャットを削除しますか？",
+    "confirm_bulk_body": "選択した {{total}} 件のチャットで未完了の実行を停止し、チャットとそのメッセージを完全に削除します。元に戻すことはできません。",
+    "delete_failed": "一部のチャットを削除できませんでした。もう一度お試しください。",
     "typing": "入力中…",
     "failed": "送信失敗",
     "you_prefix": "あなた：",

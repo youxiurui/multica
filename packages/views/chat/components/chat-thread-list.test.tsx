@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -19,6 +19,8 @@ import enIssues from "../../locales/en/issues.json";
 
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
+const deleteChats = vi.fn();
+const markRead = vi.fn();
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
@@ -44,7 +46,8 @@ vi.mock("@multica/core/chat", () => ({
 }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
-  useDeleteChatSession: () => ({ mutate: vi.fn(), isPending: false }),
+  useBulkDeleteChatSessions: () => ({ mutateAsync: deleteChats, isPending: false }),
+  useMarkAllChatSessionsRead: () => ({ mutate: markRead, isPending: false }),
   useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
   useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
@@ -60,6 +63,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   };
 });
 
+import { ChatListMenu } from "./chat-list-menu";
 import { ChatThreadList } from "./chat-thread-list";
 import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
@@ -100,12 +104,16 @@ function renderList(
     onPrefetchSession = vi.fn(),
     renderedSessions = sessions,
     renderedAgents = [agent],
+    selecting = false,
+    onExitSelection = vi.fn(),
   } = {},
 ) {
   const makeUi = (list: ChatSession[], activeId: string | null) => (
     <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <ChatThreadList
+          selecting={selecting}
+          onExitSelection={onExitSelection}
           sessions={list}
           agents={renderedAgents}
           activeSessionId={activeId}
@@ -121,6 +129,7 @@ function renderList(
     onArchive,
     onSelectSession,
     onPrefetchSession,
+    onExitSelection,
     rerenderList: (list: ChatSession[], activeId: string | null = activeSessionId) =>
       view.rerender(makeUi(list, activeId)),
   };
@@ -344,7 +353,9 @@ describe("ChatThreadList right-click menu", () => {
     const menu = await screen.findByRole("menu");
     expect(
       Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim()),
-    ).toEqual([enChat.list.pin, ARCHIVE_LABEL, enChat.header.rename]);
+    ).toEqual([
+      enChat.list.pin, ARCHIVE_LABEL, enChat.header.rename, enChat.session_history.row_delete_aria,
+    ]);
 
     fireEvent.mouseLeave(menu.parentElement!, { relatedTarget: document.body });
     expect(screen.getByRole("menu")).toBeVisible();
@@ -506,5 +517,105 @@ describe("ChatThreadList prefetch and smooth exit", () => {
 
     const scrollerAfter = document.querySelector("[data-chat-session-scroller]");
     expect(scrollerAfter).toBe(scrollerBefore);
+  });
+});
+
+describe("Chat list management", () => {
+  beforeEach(() => {
+    deleteChats.mockReset().mockResolvedValue({ failedIds: [] });
+    markRead.mockReset();
+  });
+
+  const dialog = async () => within(await screen.findByRole("alertdialog"));
+  const confirm = async () =>
+    fireEvent.click((await dialog()).getByRole("button", { name: enChat.session_history.delete_dialog.confirm }));
+
+  it("requires confirmation for an active row and allows cancellation", async () => {
+    const { onSelectSession } = renderList("s1");
+    fireEvent.contextMenu(screen.getByText("Chat s2"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: enChat.session_history.row_delete_aria }));
+    const prompt = await dialog();
+    expect(prompt.getByText("Chat s2")).toBeInTheDocument();
+    expect(prompt.getByText(enChat.list.confirm_delete_body)).toBeInTheDocument();
+    fireEvent.click(prompt.getByRole("button", { name: enChat.session_history.delete_dialog.cancel }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(deleteChats).not.toHaveBeenCalled();
+    expect(onSelectSession).not.toHaveBeenCalled();
+  });
+
+  it("deletes just the chosen chat from the compact menu after confirmation", async () => {
+    renderList("s1");
+    fireEvent.click(screen.getAllByRole("button", { name: enChat.list.row_actions_aria })[1]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: enChat.session_history.row_delete_aria }));
+    expect(deleteChats).not.toHaveBeenCalled();
+    await confirm();
+    expect(deleteChats).toHaveBeenCalledWith([sessions[1]]);
+  });
+
+  it("selects rows without opening them and retains only failed chats for retry", async () => {
+    deleteChats.mockResolvedValueOnce({ failedIds: ["s2"] });
+    const { onSelectSession, onExitSelection } = renderList("s1", { selecting: true });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Chat s2" }));
+    fireEvent.click(screen.getByText("Chat s3"));
+    expect(onSelectSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete (2)" }));
+    expect(deleteChats).not.toHaveBeenCalled();
+    await confirm();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(deleteChats).toHaveBeenCalledWith([sessions[1], sessions[2]]);
+    expect(onExitSelection).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Chat s2" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Chat s3" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
+    await confirm();
+    await waitFor(() => expect(onExitSelection).toHaveBeenCalledTimes(1));
+    expect(deleteChats).toHaveBeenLastCalledWith([sessions[1]]);
+  });
+
+  it("scopes select-all to the current list and freezes ids while confirming", async () => {
+    const archive = makeSession({ id: "old", status: "archived" });
+    const { rerenderList } = renderList(null, {
+      selecting: true,
+      renderedSessions: [...sessions, archive],
+    });
+    fireEvent.click(screen.getByRole("button", { name: enChat.list.select_all }));
+    fireEvent.click(screen.getByRole("button", { name: enChat.list.select_none }));
+    expect(screen.getByRole("button", { name: "Delete (0)" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: enChat.list.select_all }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete (3)" }));
+    rerenderList([makeSession({ id: "late" }), ...sessions, archive]);
+    const prompt = await dialog();
+    expect(prompt.queryByText("Chat old")).toBeNull();
+    expect(prompt.queryByText("Chat late")).toBeNull();
+    await confirm();
+    expect(deleteChats).toHaveBeenCalledWith(sessions);
+  });
+
+  it("keeps archived chats separate when deleting in bulk", async () => {
+    const old = makeSession({ id: "old", status: "archived" });
+    const { rerenderList } = renderList(null, { selecting: true, renderedSessions: [old] });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+    rerenderList([...sessions, old]);
+    fireEvent.click(screen.getByRole("button", { name: enChat.list.select_all }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
+    await confirm();
+    expect(deleteChats).toHaveBeenCalledWith([old]);
+  });
+
+  it("offers management in the list header and marks only unread conversations", async () => {
+    const select = vi.fn();
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatListMenu sessions={[...sessions, makeSession({ id: "new", unread_count: 5 })]} onSelect={select} />
+      </I18nProvider>,
+    );
+    const menu = screen.getByRole("button", { name: enChat.list.manage });
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByRole("menuitem", { name: enChat.list.mark_all_read }));
+    expect(markRead).toHaveBeenCalledWith(["new"], expect.any(Object));
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByRole("menuitem", { name: enChat.list.bulk_delete }));
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(deleteChats).not.toHaveBeenCalled();
   });
 });

@@ -280,6 +280,17 @@
     }
   },
   "list": {
+    "manage": "Gestionar chats",
+    "mark_all_read": "Marcar todo como leído",
+    "mark_read_failed": "No se han podido marcar algunos chats como leídos",
+    "bulk_delete": "Eliminar en bloque",
+    "select_all": "Seleccionar todo",
+    "select_none": "Deseleccionar todo",
+    "delete_selected": "Eliminar ({{total}})",
+    "confirm_delete_body": "Se eliminarán permanentemente este chat y sus mensajes y se detendrán las ejecuciones pendientes. Esta acción no se puede deshacer.",
+    "confirm_bulk_title": "¿Eliminar los chats seleccionados?",
+    "confirm_bulk_body": "Se detendrán las ejecuciones pendientes y se eliminarán permanentemente los chats seleccionados ({{total}}) y sus mensajes. Esta acción no se puede deshacer.",
+    "delete_failed": "No se han podido eliminar algunos chats. Inténtalo de nuevo.",
     "typing": "Escribiendo…",
     "failed": "No se ha podido enviar",
     "you_prefix": "Tú: ",

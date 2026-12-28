@@ -272,6 +272,17 @@
     }
   },
   "list": {
+    "manage": "대화 관리",
+    "mark_all_read": "모두 읽음으로 표시",
+    "mark_read_failed": "일부 대화를 읽음으로 표시하지 못했습니다",
+    "bulk_delete": "일괄 삭제",
+    "select_all": "전체 선택",
+    "select_none": "전체 선택 해제",
+    "delete_selected": "삭제({{total}}개)",
+    "confirm_delete_body": "이 대화와 메시지를 영구 삭제하고 아직 끝나지 않은 실행을 중지합니다. 이 작업은 되돌릴 수 없습니다.",
+    "confirm_bulk_title": "선택한 대화를 삭제할까요?",
+    "confirm_bulk_body": "선택한 대화 {{total}}개에서 아직 끝나지 않은 실행을 중지하고 대화와 메시지를 영구 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+    "delete_failed": "일부 대화를 삭제하지 못했습니다. 다시 시도하세요.",
     "typing": "입력 중…",
     "failed": "전송 실패",
     "you_prefix": "나: ",

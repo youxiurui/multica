@@ -272,6 +272,17 @@
     }
   },
   "list": {
+    "manage": "管理對話",
+    "mark_all_read": "全部標為已讀",
+    "mark_read_failed": "部分對話無法標為已讀",
+    "bulk_delete": "批次刪除",
+    "select_all": "全選",
+    "select_none": "取消全選",
+    "delete_selected": "刪除 ({{total}})",
+    "confirm_delete_body": "將永久刪除這則對話及其中的訊息，並停止尚未結束的執行。刪除後無法復原。",
+    "confirm_bulk_title": "刪除選取的對話？",
+    "confirm_bulk_body": "將停止所選 {{total}} 則對話中尚未結束的執行，並永久刪除這些對話及其中的訊息。刪除後無法復原。",
+    "delete_failed": "部分對話無法刪除，請重試。",
     "typing": "正在輸入…",
     "failed": "傳送失敗",
     "you_prefix": "你：",

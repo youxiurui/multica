@@ -14,13 +14,12 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/chat/mutations", () => ({
   useUpdateChatSession: () => ({ mutate: updateMutate }),
-  useDeleteChatSession: () => ({ mutate: vi.fn() }),
   useSetChatSessionArchived: () => ({ mutate: vi.fn() }),
 }));
 
-vi.mock("@multica/core/chat", () => ({
-  useChatStore: (selector: (state: { setActiveSession: () => void }) => unknown) =>
-    selector({ setActiveSession: vi.fn() }),
+vi.mock("./chat-delete-dialog", () => ({
+  ChatDeleteDialog: ({ sessions, open }: { sessions: ChatSession[]; open: boolean }) =>
+    open ? <div role="alertdialog">{sessions.map((item) => item.id).join(",")}</div> : null,
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -149,6 +148,42 @@ describe("ChatSessionHeader breadcrumb", () => {
     const header = within(screen.getByRole("banner"));
     expect(header.queryByRole("link")).not.toBeInTheDocument();
     expect(header.getByRole("button", { name: "Original title" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatSessionHeader delete", () => {
+  const header = (current: ChatSession) => (
+    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <ChatSessionHeader session={current} agent={null} />
+    </I18nProvider>
+  );
+
+  it.each([
+    ["active", "Original title"],
+    ["active", enCommon.more_actions],
+    ["archived", "Original title"],
+    ["archived", enCommon.more_actions],
+  ] as const)("confirms deletion of the %s chat from %s", (status, trigger) => {
+    const current = { ...session, status };
+    render(header(current));
+
+    fireEvent.click(screen.getByRole("button", { name: trigger }));
+    const archive = status === "archived" ? enChat.header.unarchive : enChat.header.archive;
+    expect(screen.getByRole("menuitem", { name: archive })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: enChat.header.delete }));
+    expect(screen.getByRole("alertdialog").textContent).toBe(current.id);
+  });
+
+  it("dismisses the confirmation when the user switches chats", () => {
+    const { rerender } = render(header(session));
+    fireEvent.click(screen.getByRole("button", { name: enCommon.more_actions }));
+    fireEvent.click(screen.getByRole("menuitem", { name: enChat.header.delete }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    rerender(header({ ...session, id: "session-2", title: "Next session" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
 

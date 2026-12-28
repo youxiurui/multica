@@ -280,6 +280,17 @@
     }
   },
   "list": {
+    "manage": "Gérer les discussions",
+    "mark_all_read": "Tout marquer comme lu",
+    "mark_read_failed": "Impossible de marquer certaines discussions comme lues",
+    "bulk_delete": "Suppression groupée",
+    "select_all": "Tout sélectionner",
+    "select_none": "Tout désélectionner",
+    "delete_selected": "Supprimer ({{total}})",
+    "confirm_delete_body": "Cette discussion et ses messages seront définitivement supprimés, et les exécutions en cours seront arrêtées. Cette action est irréversible.",
+    "confirm_bulk_title": "Supprimer les discussions sélectionnées ?",
+    "confirm_bulk_body": "Les exécutions en cours seront arrêtées et les discussions sélectionnées ({{total}}) seront définitivement supprimées avec leurs messages. Cette action est irréversible.",
+    "delete_failed": "Impossible de supprimer certaines discussions. Réessayez.",
     "typing": "Rédaction…",
     "failed": "Échec de l'envoi",
     "you_prefix": "Vous : ",

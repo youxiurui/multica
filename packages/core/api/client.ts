@@ -5070,8 +5070,8 @@ export class ApiClient {
     });
   }
 
-  async deleteChatSession(id: string): Promise<void> {
-    await this.fetch(`/api/chat/sessions/${id}`, { method: "DELETE" });
+  async deleteChatSession(id: string, workspace?: WorkspaceScope): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${id}`, { method: "DELETE", headers: workspaceHeader(workspace) });
   }
 
   // Refresh the quick-action suggestions for a session's latest assistant turn.
@@ -5386,8 +5386,8 @@ export class ApiClient {
     return this.fetch(`/api/chat/pending-tasks/has-any`, { headers: workspaceHeader(workspace) });
   }
 
-  async markChatSessionRead(sessionId: string): Promise<void> {
-    await this.fetch(`/api/chat/sessions/${sessionId}/read`, { method: "POST" });
+  async markChatSessionRead(sessionId: string, workspace?: WorkspaceScope): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/read`, { method: "POST", headers: workspaceHeader(workspace) });
   }
 
   // Advertises the durable draft-restore capability (#5219). The server only

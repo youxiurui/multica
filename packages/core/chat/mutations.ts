@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
+import { getCurrentWsId } from "../platform/workspace-storage";
+import { useChatStore } from "./index";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
 import { createLogger } from "../logger";
 import type {
@@ -284,53 +286,63 @@ export function useMarkChatSessionRead() {
   });
 }
 
-class MarkChatSessionsReadError extends Error {
+// The server handles one session at a time. Share a bounded queue and retain
+// input order in failure reports, even when requests finish out of order.
+async function runChatBatch(sessionIds: readonly string[], request: (id: string) => Promise<void>) {
+  const ids = [...new Set(sessionIds)];
+  const queue = ids.values();
+  const succeeded = new Set<string>();
+  async function worker() {
+    for (const id of queue) {
+      try {
+        await request(id);
+        succeeded.add(id);
+      } catch {
+        // Continue with the other sessions. Only acknowledged writes patch the cache.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+  return { succeeded, failedIds: ids.filter((id) => !succeeded.has(id)) };
+}
+
+export class MarkChatSessionsReadError extends Error {
   constructor(readonly failedIds: string[], total: number) {
     super(`failed to mark ${failedIds.length} of ${total} chats read`);
   }
 }
 
 /**
- * Clears unread on every chat session that has any, one read per session (the
- * server has no bulk read, and each read broadcasts its own chat:session_read
- * to other devices). All rows drop to 0 optimistically; if any read fails the
- * mutation rejects and only the failed rows get their unread back, so the
- * badge stays right even when the follow-up refetch fails too.
+ * Keep the rail's rejection contract for partial failures. A newer reply that
+ * arrived during the batch must not be cleared by the earlier read.
  */
 export function useMarkAllChatSessionsRead() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: async (sessionIds: string[]) => {
+    mutationKey: [...chatKeys.sessions(wsId), "mark-all-read"],
+    retry: false,
+    mutationFn: async (sessionIds: readonly string[]) => {
       logger.info("markAllChatSessionsRead.start", { count: sessionIds.length });
-      const results = await Promise.allSettled(sessionIds.map((id) => api.markChatSessionRead(id)));
-      const failedIds = sessionIds.filter((_, i) => results[i]!.status === "rejected");
-      if (failedIds.length > 0) throw new MarkChatSessionsReadError(failedIds, sessionIds.length);
-    },
-    onMutate: async (sessionIds) => {
-      await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
-      const ids = new Set(sessionIds);
-      const prevUnread = new Map<string, Pick<ChatSession, "has_unread" | "unread_count">>();
-      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
-        old?.map((s) => {
-          if (!ids.has(s.id)) return s;
-          prevUnread.set(s.id, { has_unread: s.has_unread, unread_count: s.unread_count });
-          return { ...s, has_unread: false, unread_count: 0 };
-        }),
+      const key = chatKeys.sessions(wsId);
+      const before = qc.getQueryData<ChatSession[]>(key);
+      const previous = new Map(before?.map((s) => [s.id, s]));
+      const { succeeded, failedIds } = await runChatBatch(sessionIds, (id) =>
+        api.markChatSessionRead(id, { workspaceId: wsId }),
       );
-      return { prevUnread };
-    },
-    onError: (err, sessionIds, ctx) => {
-      logger.error("markAllChatSessionsRead.error.rollback", { err });
-      if (!ctx) return;
-      const failed = new Set(err instanceof MarkChatSessionsReadError ? err.failedIds : sessionIds);
-      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
-        old?.map((s) => {
-          const prev = failed.has(s.id) ? ctx.prevUnread.get(s.id) : undefined;
-          return prev ? { ...s, ...prev } : s;
-        }),
-      );
+      if (succeeded.size) {
+        await qc.cancelQueries({ queryKey: key });
+        qc.setQueryData<ChatSession[]>(key, (old) =>
+          old?.map((s) => {
+            const prev = previous.get(s.id);
+            if (!succeeded.has(s.id) || !prev || prev.unread_count !== s.unread_count ||
+                prev.last_message?.created_at !== s.last_message?.created_at) return s;
+            return { ...s, has_unread: false, unread_count: 0 };
+          }),
+        );
+      }
+      if (failedIds.length) throw new MarkChatSessionsReadError(failedIds, succeeded.size + failedIds.length);
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
@@ -545,6 +557,48 @@ export function useDeleteChatSession() {
     onSettled: (_data, _err, sessionId) => {
       logger.debug("deleteChatSession.settled", { sessionId });
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    },
+  });
+}
+
+/** The confirmed selection belongs to one workspace, even if the user switches
+ * while later requests are waiting for a slot. Leave failed chats selected. */
+export function useBulkDeleteChatSessions() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationKey: [...chatKeys.sessions(wsId), "bulk-delete"],
+    retry: false,
+    mutationFn: async (sessions: readonly ChatSession[]) => {
+      const selected = new Map(sessions.map((s) => [s.id, s.workspace_id]));
+      const { succeeded, failedIds } = await runChatBatch([...selected.keys()], async (id) => {
+        if (selected.get(id) !== wsId) throw new Error("Chat belongs to another workspace");
+        await api.deleteChatSession(id, { workspaceId: wsId });
+      });
+      if (succeeded.size) {
+        const key = chatKeys.sessions(wsId);
+        await qc.cancelQueries({ queryKey: key });
+        qc.setQueryData<ChatSession[]>(key, (old) => old?.filter((s) => !succeeded.has(s.id)));
+        for (const id of succeeded) {
+          for (const sessionKey of [
+            chatKeys.messages, chatKeys.messagesPage, chatKeys.pendingTask, chatKeys.wakeups,
+            chatKeys.draftRestores, chatKeys.quickActionsPending, chatKeys.quickActionsFailure,
+          ]) {
+            qc.removeQueries({ queryKey: sessionKey(id) });
+          }
+        }
+        const chat = useChatStore.getState?.();
+        if (getCurrentWsId() === wsId && chat?.activeSessionId && succeeded.has(chat.activeSessionId)) {
+          chat.setActiveSession(null);
+        }
+        void qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
+        void qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+      }
+      return { failedIds };
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });
 }

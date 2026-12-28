@@ -22,6 +22,7 @@ import { useT } from "../i18n";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
 import { ChatConversationBody } from "./components/chat-conversation-body";
 import { ChatWakeupStrip } from "./components/chat-wakeups";
+import { ChatListMenu } from "./components/chat-list-menu";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
@@ -227,15 +228,33 @@ export function ChatPage() {
     />
   );
 
+  const [selectionWorkspace, setSelectionWorkspace] = useState<string | null>(null);
+  const selecting = !!selectionWorkspace && selectionWorkspace === c.wsId;
+  const exitSelection = () => setSelectionWorkspace(null);
+
   const listHeader = (
     <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
-      {newChatButton}
+      {selecting ? (
+        <Button variant="ghost" size="sm" onClick={exitSelection}>
+          {t(($) => $.session_history.delete_dialog.cancel)}
+        </Button>
+      ) : (
+        <>
+          {c.sessions.length > 0 && (
+            <ChatListMenu sessions={c.sessions} onSelect={() => setSelectionWorkspace(c.wsId)} />
+          )}
+          {newChatButton}
+        </>
+      )}
     </PanelHeader>
   );
 
   const listBody = (
     <div className="min-h-0 flex-1 px-2 py-1">
       <ChatThreadList
+        key={c.wsId}
+        selecting={selecting}
+        onExitSelection={exitSelection}
         sessions={c.sessions}
         agents={c.agents}
         activeSessionId={c.activeSessionId}

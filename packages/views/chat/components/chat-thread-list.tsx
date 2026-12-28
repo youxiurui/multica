@@ -17,6 +17,8 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
@@ -31,12 +33,10 @@ import {
   sortChatSessions,
 } from "@multica/core/chat/queries";
 import {
-  useDeleteChatSession,
   useSetChatSessionArchived,
   useSetChatSessionPinned,
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
@@ -51,6 +51,7 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { ChatDeleteDialog } from "./chat-delete-dialog";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -90,8 +91,7 @@ function toPreview(content: string): string {
  * hovering a row reveals pin + archive (or stop, while running) — archiving is
  * the reversible, one-click default so nothing is destroyed by accident. A
  * footer entry ("Archived · N") switches to the "archived" view, which lists
- * archived chats and is the ONLY place a chat can be hard-deleted (hover →
- * unarchive + delete). Both views read the same flat sessions cache and split
+ * archived chats. Both views support confirmed deletion and split the cache
  * on `status` locally.
  */
 export function ChatThreadList({
@@ -101,7 +101,11 @@ export function ChatThreadList({
   onSelectSession,
   onArchive,
   onPrefetchSession,
+  selecting = false,
+  onExitSelection,
 }: {
+  selecting?: boolean;
+  onExitSelection?: () => void;
   sessions: ChatSession[];
   agents: Agent[];
   activeSessionId: string | null;
@@ -146,12 +150,29 @@ export function ChatThreadList({
   // Which view is showing. Falls back to history when the archived list drains
   // (last chat unarchived / deleted) so we never strand the user on an empty
   // archive.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [view, setView] = useState<"history" | "archived">("history");
   useEffect(() => {
-    if (view === "archived" && archivedSessions.length === 0) setView("history");
+    if (view === "archived" && archivedSessions.length === 0) {
+      setView("history");
+      setSelected(new Set());
+    }
   }, [view, archivedSessions.length]);
 
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  // Freeze the targets when the user asks to delete. New messages can reorder
+  // the list while the confirmation dialog is open.
+  const [targets, setTargets] = useState<ChatSession[]>([]);
+  const visible = view === "archived" ? archivedSessions : historySessions;
+  const selection = selecting ? visible.filter((s) => selected.has(s.id)) : [];
+  const allSelected = visible.length > 0 && selection.length === visible.length;
+  const toggleSelection = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null);
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -162,10 +183,8 @@ export function ChatThreadList({
     ...CLOSED_ROW_MENU,
     sessionId: null,
   });
-  const deleteSession = useDeleteChatSession();
   const setPinned = useSetChatSessionPinned();
   const setArchived = useSetChatSessionArchived();
-  const setActiveSession = useChatStore((s) => s.setActiveSession);
   const queryClient = useQueryClient();
 
   const { data: pending } = useQuery(pendingChatTasksOptions(wsId));
@@ -190,13 +209,15 @@ export function ChatThreadList({
     setConfirmingStopId(null);
   }, [confirmingStopId, pendingTaskBySessionId]);
 
-  const handleConfirmDelete = (session: ChatSession) => {
-    const sessionId = session.id;
-    if (activeSessionId === sessionId) setActiveSession(null);
-    deleteSession.mutate(sessionId, {
-      onSettled: () => setConfirmingDeleteId(null),
-    });
-  };
+  useEffect(() => {
+    if (!selecting) {
+      setSelected((current) => current.size ? new Set() : current);
+      return;
+    }
+    setRenamingId(null);
+    setConfirmingStopId(null);
+    setContextMenu({ ...CLOSED_ROW_MENU, sessionId: null });
+  }, [selecting]);
 
   const handleConfirmStop = (
     session: ChatSession,
@@ -236,10 +257,15 @@ export function ChatThreadList({
     });
   };
 
-  // One list drives every action surface — the compact menu without hover,
-  // the hover strip with it, and the right-click menu — so they cannot drift.
-  // The archived view is the only place hard-delete lives; the history view
-  // offers the reversible archive instead.
+  const deleteActionFor = (session: ChatSession): RowActionItem => ({
+    key: "delete",
+    icon: <Trash2 className="size-3.5" />,
+    label: t(($) => $.session_history.row_delete_aria),
+    danger: true,
+    onSelect: () => setTargets([session]),
+  });
+
+  // Keep the active hover strip reversible. Direct deletion is menu-only.
   const rowActionsFor = (session: ChatSession): RowActionItem[] =>
     view === "archived"
       ? [
@@ -250,13 +276,7 @@ export function ChatThreadList({
             onSelect: () =>
               setArchived.mutate({ sessionId: session.id, archived: false }),
           },
-          {
-            key: "delete",
-            icon: <Trash2 className="size-3.5" />,
-            label: t(($) => $.session_history.row_delete_aria),
-            danger: true,
-            onSelect: () => setConfirmingDeleteId(session.id),
-          },
+          deleteActionFor(session),
         ]
       : [
           {
@@ -314,6 +334,7 @@ export function ChatThreadList({
             },
           ]
         : []),
+      deleteActionFor(session),
     ];
   };
 
@@ -337,10 +358,9 @@ export function ChatThreadList({
       ? presence.byAgent.get(agent.id)?.availability === "offline"
       : false;
     const unread = isCurrent ? 0 : (session.unread_count ?? 0);
-    const isConfirmingDelete = confirmingDeleteId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
-    const isConfirmingAction = isConfirmingDelete || isConfirmingStop;
-    const isRenaming = renamingId === session.id;
+    const isRenaming = !selecting && renamingId === session.id;
+    const checked = selecting && selected.has(session.id);
     const titleText = session.title?.trim() || t(($) => $.window.untitled);
     const last = session.last_message ?? null;
     const timeText = last
@@ -400,16 +420,20 @@ export function ChatThreadList({
       <div
         key={session.id}
         data-chat-thread-row={session.id}
-        aria-current={isCurrent ? "true" : undefined}
-        tabIndex={0}
+        aria-current={!selecting && isCurrent ? "true" : undefined}
+        tabIndex={selecting ? -1 : 0}
         onPointerEnter={() => {
-          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+          if (!selecting && !isConfirmingStop) onPrefetchSession?.(session.id);
         }}
         onFocus={() => {
-          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+          if (!selecting && !isConfirmingStop) onPrefetchSession?.(session.id);
         }}
         onClick={(e) => {
-          if (isConfirmingAction || isRenaming || e.defaultPrevented) return;
+          if (isConfirmingStop || isRenaming || e.defaultPrevented) return;
+          if (selecting) {
+            toggleSelection(session.id);
+            return;
+          }
           // Plain click keeps the master-detail selection. On web, a modifier
           // click opens the session as its own browser tab. Desktop tabs
           // dedupe chat by pathname (a session is view state, not a subject —
@@ -432,7 +456,7 @@ export function ChatThreadList({
           onSelectSession(session);
         }}
         onAuxClick={(e) => {
-          if (isConfirmingAction || e.defaultPrevented || e.button !== 1) return;
+          if (selecting || isConfirmingStop || e.defaultPrevented || e.button !== 1) return;
           if (openInNewTab) return; // desktop: no second chat tab exists
           const href = sessionHref(session.id);
           if (!href || !getShareableUrl) return;
@@ -440,11 +464,11 @@ export function ChatThreadList({
           window.open(getShareableUrl(href), "_blank", "noopener,noreferrer");
         }}
         onKeyDown={(e) => {
-          if (isConfirmingAction || isRenaming) return;
+          if (selecting || isConfirmingStop || isRenaming) return;
           handleRowActivationKey(e, () => onSelectSession(session));
         }}
         onContextMenu={(e) => {
-          if (isConfirmingAction || isRenaming || !shouldOpenRowMenu(e)) return;
+          if (selecting || isConfirmingStop || isRenaming || !shouldOpenRowMenu(e)) return;
           e.preventDefault();
           setContextMenu({ open: true, point: { x: e.clientX, y: e.clientY }, sessionId: session.id });
         }}
@@ -452,10 +476,21 @@ export function ChatThreadList({
           // Fixed height so nothing (hover actions, confirm prompts) can change
           // the row size and make the list jump. Content is vertically centered.
           "group/row relative flex h-14 min-w-0 cursor-default items-center gap-3 rounded-md px-2 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
-          isCurrent ? "bg-accent" : "hover:bg-accent/50",
-          isConfirmingAction && "bg-destructive/5 hover:bg-destructive/5",
+          (selecting ? checked : isCurrent) ? "bg-accent" : "hover:bg-accent/50",
+          isConfirmingStop && "bg-destructive/5 hover:bg-destructive/5",
         )}
       >
+        {selecting && (
+          // Base UI dispatches a second click on a sibling native input.
+          // Keep both events out of the row's click handler.
+          <span onClick={(e) => e.stopPropagation()}>
+            <Checkbox
+              aria-label={titleText}
+              checked={checked}
+              onCheckedChange={() => toggleSelection(session.id)}
+            />
+          </span>
+        )}
         {/* Thin ring keeps photo + fallback avatars reading as the same circle
             (the fallback's faint bg otherwise looks smaller). */}
         {agent ? (
@@ -494,7 +529,7 @@ export function ChatThreadList({
                 // The two clicks that precede dblclick still select the row;
                 // stopPropagation here only keeps the dblclick itself local.
                 onDoubleClick={
-                  view === "archived" || isConfirmingAction
+                  selecting || view === "archived" || isConfirmingStop
                     ? undefined
                     : (e) => {
                         e.preventDefault();
@@ -512,20 +547,7 @@ export function ChatThreadList({
 
           {/* Line 2: preview + unread badge, or an inline confirm prompt */}
           <div className="mt-0.5 flex items-center gap-2">
-            {isConfirmingDelete ? (
-                <ConfirmRow
-                  label={t(($) => $.session_history.delete_dialog.title)}
-                  cancelText={t(($) => $.session_history.delete_dialog.cancel)}
-                  confirmText={
-                    deleteSession.isPending
-                      ? t(($) => $.session_history.delete_dialog.confirming)
-                      : t(($) => $.session_history.delete_dialog.confirm)
-                  }
-                  pending={deleteSession.isPending}
-                  onCancel={() => setConfirmingDeleteId(null)}
-                  onConfirm={() => handleConfirmDelete(session)}
-                />
-              ) : isConfirmingStop && pendingTask ? (
+            {isConfirmingStop && pendingTask ? (
                 <ConfirmRow
                   label={t(($) => $.session_history.stop_dialog.title)}
                   cancelText={t(($) => $.session_history.stop_dialog.cancel)}
@@ -572,7 +594,7 @@ export function ChatThreadList({
             below, which a pointer without hover can never reach. It takes real
             layout space (rather than overlaying the preview) and gives way to
             the hover strip on a hover-capable pointer. */}
-        {!isConfirmingAction && !isRenaming && (
+        {!selecting && !isConfirmingStop && !isRenaming && (
           <RowActionsMenu
             label={t(($) => $.list.row_actions_aria)}
             groups={[rowActions, menuActions]}
@@ -582,7 +604,7 @@ export function ChatThreadList({
         {/* Hover actions — absolutely positioned so showing/hiding them never
             changes the row height (which was making the list jump). Keyboard
             focus reveals them too, so they are reachable without a mouse. */}
-        {!isConfirmingAction && !isRenaming && (
+        {!selecting && !isConfirmingStop && !isRenaming && (
           <div className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md bg-gradient-to-l from-accent from-40% to-transparent pl-10 pr-1 [@media(hover:hover)]:group-hover/row:flex [@media(hover:hover)]:group-focus-within/row:flex">
             {rowActions.map((action) => (
               <RowAction
@@ -616,37 +638,28 @@ export function ChatThreadList({
     />
   );
 
-  // Archived view: a back header, then the archived rows. Delete lives only
-  // here (via each row's hover actions).
-  if (view === "archived") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <button
-          type="button"
-          onClick={() => setView("history")}
-          className="flex w-full shrink-0 items-center gap-1.5 rounded-md px-2 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <ChevronLeft className="size-4 shrink-0" />
-          <span className="truncate">{t(($) => $.list.archived_title)}</span>
-          <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-            {archivedSessions.length}
-          </span>
-        </button>
-        <div className="min-h-0 flex-1">
-          <SessionHistoryList
-            key="archived"
-            sessions={archivedSessions}
-            renderRow={renderRow}
-            animateExit
-          />
-        </div>
-        {rowContextMenu}
-      </div>
-    );
-  }
+  const bulkBar = selecting && visible.length > 0 && (
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-1 py-1.5">
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => setSelected(new Set(allSelected ? [] : visible.map((s) => s.id)))}
+      >
+        {allSelected ? t(($) => $.list.select_none) : t(($) => $.list.select_all)}
+      </Button>
+      <Button
+        variant="destructive"
+        size="sm"
+        disabled={!selection.length}
+        onClick={() => setTargets(selection)}
+      >
+        <Trash2 />
+        {t(($) => $.list.delete_selected, { total: selection.length })}
+      </Button>
+    </div>
+  );
 
-  // History (default) view: active rows + a footer entry into the archive.
-  const archivedEntry = archivedSessions.length > 0 && (
+  const archivedEntry = (!selecting || historySessions.length === 0) && archivedSessions.length > 0 && (
     <button
       type="button"
       onClick={() => setView("archived")}
@@ -661,28 +674,64 @@ export function ChatThreadList({
     </button>
   );
 
-  if (historySessions.length === 0) {
-    return (
-      <>
-        <div className="px-3 py-1.5 text-caption text-muted-foreground">
-          {t(($) => $.window.no_previous)}
-        </div>
-        {archivedEntry}
-      </>
-    );
-  }
-
   return (
-    <>
-      <SessionHistoryList
-        key="history"
-        sessions={historySessions}
-        renderRow={renderRow}
-        footer={archivedEntry}
-        animateExit
-      />
-      {rowContextMenu}
-    </>
+    <div
+      className="flex h-full min-h-0 flex-col"
+      onKeyDown={(e) => {
+        if (selecting && e.key === "Escape" && !targets.length) onExitSelection?.();
+      }}
+    >
+      {view === "archived" && (
+        <button
+          type="button"
+          onClick={() => {
+            if (selecting) onExitSelection?.();
+            setView("history");
+          }}
+          className="flex w-full shrink-0 items-center gap-1.5 rounded-md px-2 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <ChevronLeft className="size-4 shrink-0" />
+          <span className="truncate">{t(($) => $.list.archived_title)}</span>
+          <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+            {archivedSessions.length}
+          </span>
+        </button>
+      )}
+      {bulkBar}
+      <div className="min-h-0 flex-1">
+        {visible.length ? (
+          <SessionHistoryList
+            key={view}
+            sessions={visible}
+            renderRow={renderRow}
+            footer={view === "history" ? archivedEntry : undefined}
+            animateExit
+          />
+        ) : (
+          <>
+            <div className="px-3 py-1.5 text-caption text-muted-foreground">
+              {t(($) => $.window.no_previous)}
+            </div>
+            {archivedEntry}
+          </>
+        )}
+      </div>
+      {!selecting && rowContextMenu}
+      {targets.length > 0 && (
+        <ChatDeleteDialog
+          sessions={targets}
+          open
+          onOpenChange={(open) => {
+            if (!open) setTargets([]);
+          }}
+          onResult={(failedIds) => {
+            if (!selecting) return;
+            setSelected(new Set(failedIds));
+            if (!failedIds.length) onExitSelection?.();
+          }}
+        />
+      )}
+    </div>
   );
 }
 

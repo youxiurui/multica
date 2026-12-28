@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
+  useBulkDeleteChatSessions,
   useConsumeChatDraftRestore,
   useCreateChatSession,
   useMarkAllChatSessionsRead,
@@ -19,6 +20,12 @@ import { chatKeys, chatSessionsOptions } from "./queries";
 import type { ChatSession } from "../types";
 
 const workspace = vi.hoisted(() => ({ id: "ws-1" }));
+const chat = vi.hoisted(() => ({ activeSessionId: "s1", setActiveSession: vi.fn() }));
+vi.mock("./index", () => ({ useChatStore: { getState: () => chat } }));
+vi.mock("../platform/workspace-storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../platform/workspace-storage")>()),
+  getCurrentWsId: () => workspace.id,
+}));
 vi.mock("../hooks", () => ({
   useWorkspaceId: () => workspace.id,
 }));
@@ -83,9 +90,7 @@ describe("useMarkAllChatSessionsRead", () => {
     expect(rows.every((s) => !s.has_unread)).toBe(true);
   });
 
-  // One failed read must not stop the others; the failed row gets its unread
-  // back and the one that went through stays read.
-  it("restores only the sessions whose read failed", async () => {
+  it("only clears sessions whose read succeeded", async () => {
     markChatSessionRead.mockImplementation(async (id) => {
       if (id === "s1") throw new Error("boom");
     });
@@ -98,7 +103,7 @@ describe("useMarkAllChatSessionsRead", () => {
       wrapper: createWrapper(qc),
     });
     await act(async () => {
-      await expect(result.current.mutateAsync(["s1", "s2"])).rejects.toThrow();
+      await expect(result.current.mutateAsync(["s1", "s2"])).rejects.toMatchObject({ failedIds: ["s1"] });
     });
 
     expect(markChatSessionRead).toHaveBeenCalledTimes(2);
@@ -109,8 +114,27 @@ describe("useMarkAllChatSessionsRead", () => {
     ]);
   });
 
-  // Offline: the read and the follow-up refetch both fail, so the rollback is
-  // all that keeps the badge (and the menu item) from hiding real unread.
+  it("keeps unread while pending and preserves replies arriving during the read", async () => {
+    let finish!: () => void;
+    markChatSessionRead.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const key = chatKeys.sessions(WS_ID);
+    const rows = [makeSession()];
+    qc.setQueryData(key, rows);
+    const { result } = renderHook(() => useMarkAllChatSessionsRead(), { wrapper: createWrapper(qc) });
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.mutateAsync(["s1", "s1"]); });
+    await waitFor(() => expect(markChatSessionRead).toHaveBeenCalledTimes(1));
+    expect(markChatSessionRead).toHaveBeenCalledWith("s1", { workspaceId: WS_ID });
+    expect(qc.getQueryData(key)).toEqual(rows);
+    const newer = [makeSession({ unread_count: 3 })];
+    qc.setQueryData(key, newer);
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(qc.getQueryData(key)).toEqual(newer);
+  });
+
   it("keeps unread when the read and the refetch both fail", async () => {
     const listChatSessions = vi.fn().mockRejectedValue(new Error("offline"));
     markChatSessionRead.mockRejectedValue(new Error("offline"));
@@ -137,6 +161,79 @@ describe("useMarkAllChatSessionsRead", () => {
     const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
     expect(row.unread_count).toBe(2);
     expect(row.has_unread).toBe(true);
+  });
+});
+
+describe("useBulkDeleteChatSessions", () => {
+  let qc: QueryClient;
+  const deleteChatSession = vi.fn<ApiClient["deleteChatSession"]>();
+
+  beforeEach(() => {
+    qc = new QueryClient();
+    setApiInstance({ deleteChatSession } as unknown as ApiClient);
+    deleteChatSession.mockReset();
+    chat.setActiveSession.mockClear();
+    chat.activeSessionId = "s1";
+  });
+
+  afterEach(() => {
+    workspace.id = WS_ID;
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["s1", "s2"])("evicts only acknowledged sessions with %s selected", async (active) => {
+    chat.activeSessionId = active;
+    deleteChatSession.mockImplementation(async (id) => {
+      if (id === "s2") throw new Error("unavailable");
+    });
+    const s1 = makeSession();
+    const s2 = makeSession({ id: "s2" });
+    const foreign = makeSession({ id: "foreign", workspace_id: "ws-2" });
+    qc.setQueryData(chatKeys.sessions(WS_ID), [s1, s2]);
+    qc.setQueryData(chatKeys.sessions("ws-2"), [foreign]);
+    for (const key of [chatKeys.messages, chatKeys.messagesPage, chatKeys.pendingTask]) {
+      qc.setQueryData(key(s1.id), "remove");
+      qc.setQueryData(key(s2.id), "keep");
+    }
+    const { result } = renderHook(() => useBulkDeleteChatSessions(), { wrapper: createWrapper(qc) });
+    await act(async () => {
+      expect(await result.current.mutateAsync([s1, s2, s1, foreign])).toEqual({ failedIds: ["s2", "foreign"] });
+    });
+    expect(deleteChatSession.mock.calls).toEqual([["s1", { workspaceId: WS_ID }], ["s2", { workspaceId: WS_ID }]]);
+    expect(qc.getQueryData(chatKeys.sessions(WS_ID))).toEqual([s2]);
+    expect(qc.getQueryData(chatKeys.sessions("ws-2"))).toEqual([foreign]);
+    for (const key of [chatKeys.messages, chatKeys.messagesPage, chatKeys.pendingTask]) {
+      expect(qc.getQueryData(key(s1.id))).toBeUndefined();
+      expect(qc.getQueryData(key(s2.id))).toBe("keep");
+    }
+    if (active === s1.id) expect(chat.setActiveSession).toHaveBeenCalledWith(null);
+    else expect(chat.setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("bounds concurrent requests and retains workspace ownership across navigation", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    deleteChatSession.mockImplementation(() => gate);
+    const rows = Array.from({ length: 9 }, (_, i) => makeSession({ id: "s" + i }));
+    qc.setQueryData(chatKeys.sessions(WS_ID), rows);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result, rerender } = renderHook(() => useBulkDeleteChatSessions(), { wrapper: createWrapper(qc) });
+    let pending!: Promise<{ failedIds: string[] }>;
+    act(() => { pending = result.current.mutateAsync(rows); });
+    await waitFor(() => expect(deleteChatSession).toHaveBeenCalledTimes(4));
+    expect(qc.getQueryData(chatKeys.sessions(WS_ID))).toEqual(rows);
+    workspace.id = "ws-2";
+    rerender();
+    await act(async () => {
+      release();
+      expect(await pending).toEqual({ failedIds: [] });
+    });
+    expect(deleteChatSession.mock.calls).toEqual(rows.map((s) => [s.id, { workspaceId: WS_ID }]));
+    expect(qc.getQueryData(chatKeys.sessions(WS_ID))).toEqual([]);
+    expect(chat.setActiveSession).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessions(WS_ID) });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-2") });
   });
 });
 

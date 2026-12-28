@@ -10,23 +10,11 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@multica/ui/components/ui/alert-dialog";
 import { useWorkspacePaths } from "@multica/core/paths";
 import {
   useUpdateChatSession,
-  useDeleteChatSession,
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -37,6 +25,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { ChatDeleteDialog } from "./chat-delete-dialog";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
@@ -67,9 +56,7 @@ export function ChatSessionHeader({
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
   const updateSession = useUpdateChatSession();
-  const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
-  const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
 
   const isArchived = session.status === "archived";
@@ -139,12 +126,6 @@ export function ChatSessionHeader({
     updateSession.mutate({ sessionId: session.id, title: trimmed });
   };
 
-  const doDelete = () => {
-    setConfirmDelete(false);
-    setActiveSession(null);
-    deleteSession.mutate(session.id);
-  };
-
   const doArchive = () =>
     onArchive
       ? onArchive(session)
@@ -167,23 +148,20 @@ export function ChatSessionHeader({
       )}
       <DropdownMenuSeparator />
       {isArchived ? (
-        <>
-          <DropdownMenuItem onClick={doUnarchive}>
-            <ArchiveRestore className="h-4 w-4" />
-            {t(($) => $.header.unarchive)}
-          </DropdownMenuItem>
-          {/* Hard delete is offered only once a chat is archived. */}
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-            <Trash2 className="h-4 w-4" />
-            {t(($) => $.header.delete)}
-          </DropdownMenuItem>
-        </>
+        <DropdownMenuItem onClick={doUnarchive}>
+          <ArchiveRestore className="h-4 w-4" />
+          {t(($) => $.header.unarchive)}
+        </DropdownMenuItem>
       ) : (
         <DropdownMenuItem onClick={doArchive}>
           <Archive className="h-4 w-4" />
           {t(($) => $.header.archive)}
         </DropdownMenuItem>
       )}
+      <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+        <Trash2 className="h-4 w-4" />
+        {t(($) => $.header.delete)}
+      </DropdownMenuItem>
     </>
   );
 
@@ -320,23 +298,11 @@ export function ChatSessionHeader({
         }
       />
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t(($) => $.session_history.delete_dialog.title)}</AlertDialogTitle>
-            <AlertDialogDescription>{title}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t(($) => $.session_history.delete_dialog.cancel)}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={doDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {t(($) => $.session_history.delete_dialog.confirm)}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ChatDeleteDialog
+        sessions={[session]}
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+      />
     </>
   );
 }
