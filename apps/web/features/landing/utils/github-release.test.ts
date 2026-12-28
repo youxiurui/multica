@@ -2,46 +2,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchLatestRelease, RELEASE_TIMEOUT_MS } from "./github-release";
 
-/** The twelve desktop artifacts a finished release carries. */
-function completeAssets(version: string) {
-  return [
-    `multica-desktop-${version}-mac-arm64.dmg`,
-    `multica-desktop-${version}-mac-arm64.zip`,
-    `multica-desktop-${version}-mac-x64.dmg`,
-    `multica-desktop-${version}-mac-x64.zip`,
-    `multica-desktop-${version}-windows-x64.exe`,
-    `multica-desktop-${version}-windows-arm64.exe`,
-    `multica-desktop-${version}-linux-x86_64.AppImage`,
-    `multica-desktop-${version}-linux-amd64.deb`,
-    `multica-desktop-${version}-linux-x86_64.rpm`,
-    `multica-desktop-${version}-linux-arm64.AppImage`,
-    `multica-desktop-${version}-linux-arm64.deb`,
-    `multica-desktop-${version}-linux-aarch64.rpm`,
-  ].map((name) => ({
+const RELEASES = "https://github.com/youxiurui/multica/releases";
+
+function release(version: string) {
+  const tag = `v${version}`;
+  const assets = [`multica-desktop-${version}-windows-x64.exe`, "latest.yml"].map((name) => ({
     name,
-    browser_download_url: `https://github.test/download/v${version}/${name}`,
+    state: "uploaded",
+    size: 12345,
+    browser_download_url: `${RELEASES}/download/${tag}/${name}`,
   }));
-}
-
-/** What a release looks like before the Windows/Linux jobs upload. */
-function macOnlyAssets(version: string) {
-  return completeAssets(version).filter((a) => a.name.includes("-mac-"));
-}
-
-function releasePayload(overrides: {
-  tag: string;
-  assets?: { name: string; browser_download_url: string }[];
-  prerelease?: boolean;
-  draft?: boolean;
-}) {
-  return {
-    tag_name: overrides.tag,
-    published_at: "2026-08-17T10:00:00Z",
-    html_url: `https://github.com/multica-ai/multica/releases/tag/${overrides.tag}`,
-    prerelease: overrides.prerelease ?? false,
-    draft: overrides.draft ?? false,
-    assets: overrides.assets ?? [],
-  };
+  return { tag_name: tag, published_at: "2026-08-17T10:00:00Z", assets };
 }
 
 function mockFetchWithReleases(releases: unknown[]) {
@@ -61,88 +32,65 @@ afterEach(() => {
 });
 
 describe("fetchLatestRelease", () => {
-  it("uses the latest release when its desktop assets are complete", async () => {
-    mockFetchWithReleases([
-      releasePayload({ tag: "v0.2.14", assets: completeAssets("0.2.14") }),
-      releasePayload({ tag: "v0.2.13", assets: completeAssets("0.2.13") }),
-    ]);
+  it("queries the fork and accepts Windows x64 with its update manifest alone", async () => {
+    const latest = release("1.0.123");
+    const fetchMock = mockFetchWithReleases([latest, release("1.0.122")]);
 
-    const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.2.14");
-    expect(result.assets.winX64Exe).toContain("0.2.14");
+    expect(await fetchLatestRelease()).toEqual({
+      version: "v1.0.123",
+      publishedAt: latest.published_at,
+      htmlUrl: `${RELEASES}/tag/v1.0.123`,
+      assets: { winX64Exe: `${RELEASES}/download/v1.0.123/multica-desktop-1.0.123-windows-x64.exe` },
+      sizes: { winX64Exe: 12345 },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.github.com/repos/youxiurui/multica/releases?per_page=30",
+      expect.objectContaining({ redirect: "error" }),
+    );
   });
 
-  // MUL-6313: v0.4.28's Windows packaging job failed and its Linux job
-  // never finished, so the newest release carried Mac builds only and
-  // /download rendered every Windows and Linux button as disabled.
-  it("steps back to the newest complete release when the latest is missing platforms", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetchWithReleases([
-      releasePayload({ tag: "v0.4.28", assets: macOnlyAssets("0.4.28") }),
-      releasePayload({ tag: "v0.4.27", assets: completeAssets("0.4.27") }),
-    ]);
+  it("steps back past missing installers and manifests without combining releases", async () => {
+    const installerOnly = release("1.0.3");
+    installerOnly.assets.pop();
+    const manifestOnly = release("1.0.2");
+    manifestOnly.assets.shift();
+    mockFetchWithReleases([installerOnly, manifestOnly, release("1.0.1")]);
 
     const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.4.27");
-    expect(result.htmlUrl).toContain("v0.4.27");
-    expect(result.assets.winX64Exe).toContain("0.4.27");
-    expect(result.assets.linuxArm64Rpm).toContain("0.4.27");
+    expect(result.version).toBe("v1.0.1");
+    expect(result.htmlUrl).toBe(`${RELEASES}/tag/v1.0.1`);
+    expect(result.assets.winX64Exe).toContain("/v1.0.1/");
   });
 
-  // The old implementation only stepped back for the first hour after
-  // publish, so a permanently broken release started showing dead
-  // buttons once that window elapsed. Completeness carries no clock.
-  it("keeps stepping back regardless of how old the incomplete release is", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetchWithReleases([
-      {
-        ...releasePayload({
-          tag: "v0.4.28",
-          assets: macOnlyAssets("0.4.28"),
-        }),
-        published_at: "2020-01-01T00:00:00Z",
-      },
-      releasePayload({ tag: "v0.4.27", assets: completeAssets("0.4.27") }),
-    ]);
+  it("never offers a partial build when no complete release exists", async () => {
+    const incomplete = release("1.0.2");
+    incomplete.assets.pop();
+    const uploading = release("1.0.1");
+    uploading.assets[1]!.state = "starter";
+    mockFetchWithReleases([incomplete, uploading]);
 
-    const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.4.27");
+    expect(await fetchLatestRelease()).toMatchObject({ version: null, assets: {}, sizes: {} });
   });
 
-  it("searches past several incomplete releases", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("ignores drafts, prereleases, mismatched installer versions and foreign URLs", async () => {
+    const foreign = release("1.0.3");
+    foreign.assets[0]!.browser_download_url = "https://example.org/setup.exe";
+    const mismatched = release("1.0.2");
+    const installer = mismatched.assets[0]!;
+    installer.name = "multica-desktop-1.0.111-windows-x64.exe";
+    installer.browser_download_url = `${RELEASES}/download/v1.0.2/${installer.name}`;
     mockFetchWithReleases([
-      releasePayload({ tag: "v0.5.2", assets: macOnlyAssets("0.5.2") }),
-      releasePayload({ tag: "v0.5.1", assets: [] }),
-      releasePayload({ tag: "v0.5.0", assets: macOnlyAssets("0.5.0") }),
-      releasePayload({ tag: "v0.4.9", assets: completeAssets("0.4.9") }),
+      { ...release("1.0.5"), prerelease: true },
+      { ...release("1.0.4"), draft: true },
+      foreign,
+      mismatched,
+      { ...release("1.0.1"), html_url: "https://example.org/releases" },
     ]);
 
     const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.4.9");
-  });
-
-  it("falls back to the latest release when no candidate is complete", async () => {
-    mockFetchWithReleases([
-      releasePayload({ tag: "v0.4.28", assets: macOnlyAssets("0.4.28") }),
-      releasePayload({ tag: "v0.4.27", assets: macOnlyAssets("0.4.27") }),
-    ]);
-
-    const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.4.28");
-    expect(result.assets.macArm64Dmg).toContain("0.4.28");
-    expect(result.assets.winX64Exe).toBeUndefined();
-  });
-
-  it("skips prereleases and drafts in the candidate list", async () => {
-    mockFetchWithReleases([
-      releasePayload({ tag: "v0.2.15-rc.1", prerelease: true }),
-      releasePayload({ tag: "v0.2.14-draft", draft: true }),
-      releasePayload({ tag: "v0.2.14", assets: completeAssets("0.2.14") }),
-    ]);
-
-    const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.2.14");
+    expect(result.version).toBe("v1.0.1");
+    expect(result.htmlUrl).toBe(`${RELEASES}/tag/v1.0.1`);
   });
 
   it("returns an empty release shape when the API errors", async () => {
@@ -210,12 +158,8 @@ describe("fetchLatestRelease", () => {
     }
   });
 
-  it("returns an empty release shape when all candidates are filtered out", async () => {
-    mockFetchWithReleases([
-      releasePayload({ tag: "v0.2.15-rc.1", prerelease: true }),
-      releasePayload({ tag: "v0.2.14-draft", draft: true }),
-    ]);
-
+  it("returns an empty release when the fork has no releases", async () => {
+    mockFetchWithReleases([]);
     const result = await fetchLatestRelease();
     expect(result.version).toBeNull();
     expect(result.assets).toEqual({});

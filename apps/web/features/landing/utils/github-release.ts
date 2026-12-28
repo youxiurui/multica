@@ -1,3 +1,4 @@
+import { ALL_RELEASES_URL, DESKTOP_REPOSITORY } from "./desktop-release-urls";
 import {
   hasCompleteAssetSet,
   parseReleaseAssets,
@@ -7,27 +8,6 @@ import {
   type GitHubAsset,
 } from "./parse-release-assets";
 
-/**
- * Server-side fetcher for the latest downloadable Multica release,
- * designed to run inside a Next.js server component. Response is cached
- * by the Next.js fetch cache for 5 minutes (Vercel ISR) so hitting
- * /download costs at most one GitHub API call per region per 5 minutes.
- *
- * Desktop assets don't all land at the same time: CI uploads Linux and
- * Windows within a minute of each other, but macOS is packaged manually
- * (notarization credentials aren't wired into CI yet) and lands tens of
- * minutes later. A packaging job can also fail outright and leave a
- * release permanently short of some platforms. Either way the newest
- * release is not always the newest *downloadable* one, so we pull a
- * short window of recent releases and show the newest whose desktop
- * asset set is complete — every button on the page then resolves to a
- * real file.
- *
- * On any failure (network, timeout, rate limit, malformed payload) returns a
- * `null`-shaped result and logs — the page degrades to a "version
- * unavailable" view rather than 500ing.
- */
-
 export interface LatestRelease {
   version: string | null;
   publishedAt: string | null;
@@ -36,12 +16,10 @@ export interface LatestRelease {
   sizes: DownloadSizes;
 }
 
-// Five candidates tolerates four consecutive incomplete releases before
-// the page has to fall back to showing the newest one as-is. Releases
-// ship roughly daily, so that is days of head room — while staying one
-// cheap request.
+// A newer release can still be uploading. Query one page and choose the first
+// complete Windows build without waiting for other platforms.
 const GITHUB_RELEASES_URL =
-  "https://api.github.com/repos/multica-ai/multica/releases?per_page=5";
+  `https://api.github.com/repos/${DESKTOP_REPOSITORY}/releases?per_page=30`;
 
 const REVALIDATE_SECONDS = 300;
 
@@ -53,7 +31,6 @@ export const RELEASE_TIMEOUT_MS = 3000;
 interface GitHubReleasePayload {
   tag_name?: string;
   published_at?: string;
-  html_url?: string;
   prerelease?: boolean;
   draft?: boolean;
   assets?: GitHubAsset[];
@@ -84,6 +61,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     const res = await fetch(GITHUB_RELEASES_URL, {
       next: { revalidate: REVALIDATE_SECONDS },
       headers,
+      redirect: "error",
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -91,63 +69,40 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     }
     const data = (await res.json()) as GitHubReleasePayload[];
 
-    // Defensive filter — Multica doesn't publish prereleases or drafts
-    // today, but the endpoint returns them if that ever changes. A
-    // prerelease shadowing a stable version on /download would be a
-    // regression.
-    const stable = data.filter((r) => !r.prerelease && !r.draft);
-    const chosen = pickRelease(stable);
-    if (!chosen) {
-      return emptyRelease();
-    }
+    for (const release of data) {
+      const tag = release?.tag_name;
+      if (
+        release?.prerelease || release?.draft || !Array.isArray(release?.assets) ||
+        typeof tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(tag)
+      ) continue;
 
-    return {
-      version: chosen.release.tag_name ?? null,
-      publishedAt: chosen.release.published_at ?? null,
-      htmlUrl: chosen.release.html_url ?? null,
-      assets: chosen.assets,
-      sizes: parseReleaseAssetSizes(chosen.release.assets ?? []),
-    };
+      // Only offer files from this repository and tag. A stale installer
+      // from another build must not be paired with this update manifest.
+      const prefix = `multica-desktop-${tag.slice(1)}-`;
+      const files = release.assets.filter((file) =>
+        typeof file?.name === "string" &&
+        (file.name === "latest.yml" || file.name.startsWith(prefix)) &&
+        (file.state === undefined || file.state === "uploaded") &&
+        (file.size === undefined || file.size > 0) &&
+        file.browser_download_url === `${ALL_RELEASES_URL}/download/${tag}/${file.name}`
+      );
+      if (!hasCompleteAssetSet(files)) continue;
+
+      return {
+        version: tag,
+        publishedAt: release.published_at ?? null,
+        htmlUrl: `${ALL_RELEASES_URL}/tag/${tag}`,
+        assets: parseReleaseAssets(files),
+        sizes: parseReleaseAssetSizes(files),
+      };
+    }
+    return emptyRelease();
   } catch (err) {
     console.warn("[download] fetchLatestRelease failed:", err);
     return emptyRelease();
   } finally {
     clearTimeout(timer);
   }
-}
-
-interface PickedRelease {
-  release: GitHubReleasePayload;
-  assets: DownloadAssets;
-}
-
-/**
- * Newest release whose desktop assets are all present. Falls back to the
- * newest release overall when no candidate is complete — the page then
- * shows what does exist plus its "all releases" escape hatch, which
- * still beats reporting no version at all.
- */
-function pickRelease(
-  candidates: GitHubReleasePayload[],
-): PickedRelease | undefined {
-  const parsed = candidates.map((release) => ({
-    release,
-    assets: parseReleaseAssets(release.assets ?? []),
-  }));
-
-  const complete = parsed.find((c) => hasCompleteAssetSet(c.assets));
-  if (complete) {
-    if (complete !== parsed[0]) {
-      // Worth a line in the logs: a release that never completes its
-      // asset set is invisible on /download until someone notices.
-      console.warn(
-        `[download] skipping ${parsed[0]?.release.tag_name ?? "latest release"}` +
-          ` — incomplete desktop assets; showing ${complete.release.tag_name}`,
-      );
-    }
-    return complete;
-  }
-  return parsed[0];
 }
 
 function emptyRelease(): LatestRelease {

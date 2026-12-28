@@ -31,9 +31,25 @@ func TestReleaseSourceOverridesGitHub(t *testing.T) {
 	}
 }
 
+func TestForkReleaseByTag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/youxiurui/multica/releases/tags/v1.0.42" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: "v1.0.42"})
+	}))
+	defer server.Close()
+	t.Setenv(releaseAPIBaseURLEnv, server.URL)
+	got, err := fetchReleaseByTag("v1.0.42")
+	if err != nil || got.TagName != "v1.0.42" {
+		t.Fatalf("fetchReleaseByTag returned %v, %v", got, err)
+	}
+}
+
 func TestFetchLatestReleaseUsesConfiguredAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/multica-ai/multica/releases/latest" {
+		if r.URL.Path != "/repos/youxiurui/multica/releases/latest" {
 			http.NotFound(w, r)
 			return
 		}

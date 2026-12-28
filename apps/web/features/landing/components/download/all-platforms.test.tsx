@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createEnDict } from "../../i18n/en";
 import { AllPlatforms } from "./all-platforms";
+import { DownloadHero } from "./hero";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../../i18n", () => ({ useLocale: () => ({ t: { download: createEnDict().download } }) }));
@@ -18,6 +19,31 @@ function row(arch: string) {
 }
 
 describe("AllPlatforms", () => {
+  it("links the release history to the same fork as the Windows installer", () => {
+    const releases = "https://github.com/youxiurui/multica/releases";
+    const installer = `${releases}/download/v1.0.123/multica-desktop-1.0.123-windows-x64.exe`;
+    render(<AllPlatforms assets={{ winX64Exe: installer }} current="winX64Exe" />);
+
+    expect(screen.getByRole("link", { name: "All releases" })).toHaveAttribute("href", releases);
+    expect(screen.getByRole("link", { name: ".exe" })).toHaveAttribute("href", installer);
+  });
+
+  it("links to the fork when no Windows build is available", () => {
+    render(
+      <DownloadHero
+        detected={{ os: "windows", arch: "x64", archConfident: true }}
+        release={{ version: null, publishedAt: null, htmlUrl: null, assets: {}, sizes: {} }}
+        onStart={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: /Version unavailable/ })).toHaveAttribute(
+      "href",
+      "https://github.com/youxiurui/multica/releases",
+    );
+    expect(screen.queryByRole("link", { name: ".exe" })).toBeNull();
+  });
+
   it("lists Intel macOS downloads separately from Apple Silicon", () => {
     render(<AllPlatforms assets={ASSETS} />);
 

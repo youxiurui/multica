@@ -14,6 +14,17 @@ import {
   stripLeadingSeparator,
 } from "./package.mjs";
 
+describe("fork release versions", () => {
+  it("uses the same release number even without git tags", () => {
+    expect(deriveVersion(undefined, "1.0.42")).toBe("1.0.42");
+  });
+
+  it.each(["", "1.0.0-dev", "1.0.65536", "v1.0.1", "01.1.2", "1.0.1 --win"])(
+    "rejects invalid installer version %s",
+    (version) => expect(() => deriveVersion(undefined, version)).toThrow("MULTICA_DESKTOP_VERSION"),
+  );
+});
+
 describe("normalizeGitVersion", () => {
   it("returns null for empty / nullish input", () => {
     expect(normalizeGitVersion("")).toBe(null);

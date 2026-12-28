@@ -154,8 +154,15 @@ export const DESCRIBE_ARGS = [
 // Exported (with an optional cwd) so tests can exercise the real describe
 // invocation against a throwaway repo, not just normalizeGitVersion in
 // isolation — the gap that let the Windows quoting regression through CI.
-export function deriveVersion(cwd) {
-  return normalizeGitVersion(git(DESCRIBE_ARGS, cwd));
+// The fork publishes desktop releases independently of the upstream tags.
+// bundle-cli.mjs imports this function so both components have one version.
+export function deriveVersion(cwd, override = process.env.MULTICA_DESKTOP_VERSION) {
+  if (override === undefined) return normalizeGitVersion(git(DESCRIBE_ARGS, cwd));
+  if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(override) ||
+      override.split(".").some((part) => Number(part) > 65535)) {
+    throw new Error("Invalid MULTICA_DESKTOP_VERSION for a Windows release");
+  }
+  return override;
 }
 
 function uniqueOrdered(values) {
@@ -409,7 +416,7 @@ function main() {
   // Step 2: derive the version that should be written into the app.
   const version = deriveVersion();
   if (version) {
-    console.log(`[package] Desktop version → ${version} (from git describe)`);
+    console.log(`[package] Desktop version → ${version}`);
   } else {
     console.warn(
       "[package] could not derive version from git; falling back to package.json",
