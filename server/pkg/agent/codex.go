@@ -627,7 +627,7 @@ var userCodexMcpServersTableHeaderRe = regexp.MustCompile(
 // A malformed mcp_config is returned as an error and the caller decides
 // whether to surface or warn — same fail-soft contract the prior argv
 // path had.
-func ensureCodexMcpConfig(configPath string, mcpConfig json.RawMessage, logger *slog.Logger) error {
+func ensureCodexMcpConfig(configPath string, mcpConfig json.RawMessage, logger *slog.Logger, tabs *codexTabCleanup) error {
 	data, err := os.ReadFile(configPath)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read config.toml: %w", err)
@@ -639,7 +639,7 @@ func ensureCodexMcpConfig(configPath string, mcpConfig json.RawMessage, logger *
 	stripped := codexMcpBlockRe.ReplaceAllString(existing, "")
 
 	managed := hasManagedCodexMcpConfig(mcpConfig)
-	block, _, renderErr := renderCodexMcpServersBlock(mcpConfig)
+	block, _, renderErr := renderCodexMcpServersBlock(mcpConfig, tabs)
 	if renderErr != nil {
 		return renderErr
 	}
@@ -712,7 +712,7 @@ func ensureCodexMcpConfig(configPath string, mcpConfig json.RawMessage, logger *
 // Codex's config schema happens to use the same names today. Remote HTTP
 // servers use Codex-specific keys, so they are normalised here rather than
 // leaking provider details into the UI/dispatch layer.
-func renderCodexMcpServersBlock(raw json.RawMessage) (string, bool, error) {
+func renderCodexMcpServersBlock(raw json.RawMessage, tabs *codexTabCleanup) (string, bool, error) {
 	if len(raw) == 0 {
 		return "", false, nil
 	}
@@ -747,6 +747,7 @@ func renderCodexMcpServersBlock(raw json.RawMessage) (string, bool, error) {
 			return "", false, fmt.Errorf("mcp_servers.%s must be a JSON object", name)
 		}
 		serverVal = normalizeCodexMcpServerConfig(serverVal)
+		tabs.bind(name, serverVal)
 		if i > 0 {
 			sb.WriteString("\n")
 		}
@@ -1132,9 +1133,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	// logs redact values, but log redaction cannot protect the process list.
 	// Writing through config.toml at 0o600 keeps the secret values out of argv
 	// entirely.
+	tabs := b.newTabCleanup()
 	codexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
 	if codexHome != "" {
-		if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger); err != nil {
+		if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger, tabs); err != nil {
 			// Fail closed when we can't materialise the managed config.
 			// Warning-and-launching would silently fall back to the
 			// user's global `~/.codex/config.toml` MCP servers and
@@ -1228,7 +1230,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			mcpBinding = binding
 			opts.McpConfig = binding.McpConfig
 			if codexHome != "" {
-				if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger); err != nil {
+				if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger, tabs); err != nil {
 					if mcpBinding.Unbind != nil {
 						mcpBinding.Unbind()
 					}
@@ -1244,9 +1246,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				fingerprint = b.warmFingerprint(execPath, runtimeCmd, codexArgs, opts)
 			}
 		}
+		tabs.prepare(b.cfg.Logger)
 		var err error
 		proc, err = b.spawnCodexProcess(runtimeCmd, codexArgs, opts, pooled, fingerprint, handshakeTimeout, threadHandshakeTimeout, attempt)
 		if err != nil {
+			tabs.discard()
 			if mcpBinding != nil {
 				if mcpBinding.Unbind != nil {
 					mcpBinding.Unbind()
@@ -1382,7 +1386,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}
 
 	// Drive the session lifecycle in a goroutine.
-	// Shutdown sequence: the turn ends → the process is parked, or Close
+	// Shutdown sequence: the turn ends → drain temporary tabs if enabled
+	// → the process is parked, or Close
 	// closes stdin → codex exits → the reader's scanner.Scan() returns false →
 	// readerDone closes → the lifecycle goroutine collects final output and
 	// sends Result.
@@ -1390,6 +1395,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
+		defer tabs.discard()
 
 		startTime := time.Now()
 		finalStatus := "completed"
@@ -1587,7 +1593,15 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				classifyCodexStartupStderr(proc.stderrBuf.Tail(), strings.HasSuffix(outcome, "_timeout")),
 			)
 		}
+		turnEnded := false
+		interrupt := func() {
+			turnEnded = interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger)
+			if !turnEnded {
+				proc.stopProcess()
+			}
+		}
 		finishTurn := func(aborted bool) {
+			turnEnded = true
 			waitingForTurn = false
 			switch {
 			case aborted:
@@ -1625,9 +1639,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		if err != nil {
 			if runCtx.Err() != nil {
 				finishRunContextDone()
-				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
-					proc.stopProcess()
-				}
+				interrupt()
 			} else {
 				select {
 				case aborted := <-turnDone:
@@ -1679,9 +1691,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				finishFirstItemWait("guardian_rate_limit")
 				finalStatus = "failed"
 				finalError = codexGuardianRateLimitError
-				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
-					proc.stopProcess()
-				}
+				interrupt()
 			case event := <-semanticActivityCh:
 				if event.reconnect != "" {
 					lastReconnect = event.reconnect
@@ -1764,9 +1774,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				)
 			case <-runCtx.Done():
 				finishRunContextDone()
-				if !interruptCodexTurn(c, threadID, turnDone, opts.TurnInterruptTimeout, b.cfg.Logger) {
-					proc.stopProcess()
-				}
+				interrupt()
 			case <-c.processDone:
 				select {
 				case aborted := <-turnDone:
@@ -1797,6 +1805,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		duration := time.Since(startTime)
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
+		// Do not interrupt a still-active page on a watchdog timeout. The
+		// completion boundary also covers acknowledged turn/interrupt requests.
+		if tabs != nil && turnEnded && proc.Alive() {
+			if state := tabs.finish(2500 * time.Millisecond); state != "" {
+				b.cfg.Logger.Info("codex tab cleanup", "pid", proc.cmd.Process.Pid, "status", state)
+			}
+		}
 		proc.endTurn()
 		if mcpBinding != nil && mcpBinding.Unbind != nil {
 			mcpBinding.Unbind()

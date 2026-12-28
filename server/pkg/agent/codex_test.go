@@ -6199,7 +6199,7 @@ func TestEnsureCodexMcpConfigEmptyClearsBlock(t *testing.T) {
 		t.Fatalf("seed config: %v", err)
 	}
 
-	if err := ensureCodexMcpConfig(tmp, nil, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, nil, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, err := os.ReadFile(tmp)
@@ -6230,7 +6230,7 @@ func TestEnsureCodexMcpConfigWritesManagedBlock(t *testing.T) {
 	}
 
 	raw := json.RawMessage(`{"mcpServers":{"zeta":{"command":"b"},"alpha":{"command":"a","env":{"K":"v"}}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, err := os.ReadFile(tmp)
@@ -6287,7 +6287,7 @@ func TestEnsureCodexMcpConfigTranslatesRemoteHTTPServer(t *testing.T) {
 	}
 
 	raw := json.RawMessage(`{"mcpServers":{"composio":{"type":"http","url":"https://mcp.example.test/notion","headers":{"Authorization":"Bearer test-token","x-api-key":"secret"}}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, err := os.ReadFile(tmp)
@@ -6321,7 +6321,7 @@ func TestEnsureCodexMcpConfigDropsInternalSelectors(t *testing.T) {
 
 	tmp := filepath.Join(t.TempDir(), "config.toml")
 	raw := json.RawMessage(`{"mcpServers":{"fetch":{"command":"uvx","args":["mcp-server-fetch"],"env":{"API_KEY":"secret"},"timeout":30,"tools":{"include":["kb_get"]},"prompts":{"include":["daily"]},"resources":{"include":["docs"]}}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, err := os.ReadFile(tmp)
@@ -6360,7 +6360,7 @@ func TestEnsureCodexMcpConfigDropsInternalSelectorsFromRemoteHTTPServer(t *testi
 
 	tmp := filepath.Join(t.TempDir(), "config.toml")
 	raw := json.RawMessage(`{"mcpServers":{"remote":{"type":"http","url":"https://mcp.example.test/session","headers":{"Authorization":"Bearer test-token"},"timeout":45,"tools":{"include":["kb_get"]},"prompts":{"include":["daily"]},"resources":{"include":["docs"]}}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, err := os.ReadFile(tmp)
@@ -6399,7 +6399,7 @@ func TestEnsureCodexMcpConfigDropsInternalSelectorsFromRemoteHTTPServer(t *testi
 func TestRenderCodexMcpServersBlockTreatsURLOnlyServerAsRemote(t *testing.T) {
 	t.Parallel()
 
-	block, hasServers, err := renderCodexMcpServersBlock(json.RawMessage(`{"mcpServers":{"remote":{"url":"https://mcp.example.test/session"}}}`))
+	block, hasServers, err := renderCodexMcpServersBlock(json.RawMessage(`{"mcpServers":{"remote":{"url":"https://mcp.example.test/session"}}}`), nil)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -6433,7 +6433,7 @@ func TestEnsureCodexMcpConfigForces0600OnPreexistingFile(t *testing.T) {
 	}
 
 	raw := json.RawMessage(`{"mcpServers":{"fetch":{"command":"uvx","env":{"API_KEY":"secret"}}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	fi, err := os.Stat(tmp)
@@ -6464,7 +6464,7 @@ func TestEnsureCodexMcpConfigStripsUserMcpServersWhenManaged(t *testing.T) {
 	}
 
 	raw := json.RawMessage(`{"mcpServers":{"new_server":{"command":"new"}}}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	data, _ := os.ReadFile(tmp)
@@ -6493,12 +6493,12 @@ func TestEnsureCodexMcpConfigIdempotent(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "config.toml")
 	raw := json.RawMessage(`{"mcpServers":{"fetch":{"command":"uvx","args":["a","b"]}}}`)
 
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("first ensure: %v", err)
 	}
 	first, _ := os.ReadFile(tmp)
 
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("second ensure: %v", err)
 	}
 	second, _ := os.ReadFile(tmp)
@@ -6526,7 +6526,7 @@ func TestEnsureCodexMcpConfigRejectsBadShapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tmp := filepath.Join(t.TempDir(), "config.toml")
-			if err := ensureCodexMcpConfig(tmp, json.RawMessage(tc.raw), slog.Default()); err == nil {
+			if err := ensureCodexMcpConfig(tmp, json.RawMessage(tc.raw), slog.Default(), nil); err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
 		})
@@ -6547,7 +6547,7 @@ func TestEnsureCodexMcpConfigAbsentLeavesUserTablesAlone(t *testing.T) {
 		if err := os.WriteFile(tmp, []byte(initial), 0o600); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+		if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 			t.Fatalf("ensure (%q): %v", string(raw), err)
 		}
 		data, _ := os.ReadFile(tmp)
@@ -6580,7 +6580,7 @@ func TestEnsureCodexMcpConfigEmptyManagedSetStripsUserMcp(t *testing.T) {
 		if err := os.WriteFile(tmp, []byte(initial), 0o600); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+		if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 			t.Fatalf("ensure (%q): %v", string(raw), err)
 		}
 		data, _ := os.ReadFile(tmp)
@@ -6608,11 +6608,11 @@ func TestEnsureCodexMcpConfigEmptyManagedSetIdempotent(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	raw := json.RawMessage(`{}`)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("first ensure: %v", err)
 	}
 	first, _ := os.ReadFile(tmp)
-	if err := ensureCodexMcpConfig(tmp, raw, slog.Default()); err != nil {
+	if err := ensureCodexMcpConfig(tmp, raw, slog.Default(), nil); err != nil {
 		t.Fatalf("second ensure: %v", err)
 	}
 	second, _ := os.ReadFile(tmp)
