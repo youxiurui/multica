@@ -29,7 +29,10 @@ function renderSupport(agent: { runtime_id?: string | null } | null) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useChatProjectContextSupport(WS_ID, agent), { wrapper });
+  return {
+    ...renderHook(() => useChatProjectContextSupport(WS_ID, agent), { wrapper }),
+    qc,
+  };
 }
 
 describe("useChatProjectContextSupport", () => {
@@ -67,11 +70,26 @@ describe("useChatProjectContextSupport", () => {
     expect(result.current).toBeNull();
   });
 
-  it("fails closed to false when the runtime row reports no cli_version", async () => {
-    vi.mocked(api.listRuntimes).mockResolvedValue([runtimeRow(undefined)] as never);
+  it("uses the bound runtime capability even on a backported release", async () => {
+    vi.mocked(api.listRuntimes).mockResolvedValue([
+      {
+        ...runtimeRow("v0.4.9"),
+        metadata: { cli_version: "v0.4.9", capabilities: ["chat-project-context-v1"] },
+      },
+    ] as never);
 
     const { result } = renderSupport({ runtime_id: "runtime-1" });
-
-    await waitFor(() => expect(result.current).toBe(false));
+    await waitFor(() => expect(result.current).toBe(true));
   });
+
+  it.each([undefined, "main-52254069620"])(
+    "returns null after loading a runtime with version %s",
+    async (version) => {
+      vi.mocked(api.listRuntimes).mockResolvedValue([runtimeRow(version)] as never);
+      const { result, qc, rerender } = renderSupport({ runtime_id: "runtime-1" });
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      rerender();
+      expect(result.current).toBeNull();
+    },
+  );
 });

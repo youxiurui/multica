@@ -101,22 +101,17 @@ export function readRuntimeCliVersion(metadata: Record<string, unknown> | undefi
  */
 export const MIN_CHAT_PROJECT_CONTEXT_CLI_VERSION = "0.4.10";
 
-/**
- * Whether a daemon-reported CLI version is new enough to inject a chat
- * session's project description into the run brief. Missing / unparsable /
- * below-minimum are `false`; dev-built daemons (git-describe shape) always pass.
- */
-export function chatProjectContextSupported(detected: string | undefined | null): boolean {
-  return meetsMinCliVersion(detected, MIN_CHAT_PROJECT_CONTEXT_CLI_VERSION);
-}
-
-function meetsMinCliVersion(detected: string | undefined | null, minimum: string): boolean {
-  const current = (detected ?? "").trim();
-  if (!current) return false;
-  if (DEV_DESCRIBE_RE.test(current)) return true;
-  const parsed = parseSemver(current);
-  if (!parsed) return false;
-  return !lessThan(parsed, parseSemver(minimum)!);
+/** Older daemons may support project context without advertising it.
+ * Only warn for a known outdated release. */
+export function chatProjectContextSupported(
+  detected: string | undefined | null,
+  capabilities?: unknown,
+): boolean | null {
+  if (Array.isArray(capabilities) && capabilities.includes("chat-project-context-v1")) {
+    return true;
+  }
+  const { state } = checkCliVersion(detected, MIN_CHAT_PROJECT_CONTEXT_CLI_VERSION);
+  return state === "missing" ? null : state === "ok";
 }
 
 /**

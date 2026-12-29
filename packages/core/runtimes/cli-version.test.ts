@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import {
   chatProjectContextSupported,
@@ -51,11 +52,22 @@ describe("chatProjectContextSupported", () => {
     expect(chatProjectContextSupported("0.3.28")).toBe(false);
   });
 
-  it("fails closed on empty or unparsable input", () => {
-    expect(chatProjectContextSupported("")).toBe(false);
-    expect(chatProjectContextSupported(undefined)).toBe(false);
-    expect(chatProjectContextSupported(null)).toBe(false);
-    expect(chatProjectContextSupported("garbage")).toBe(false);
+  it.each(["", undefined, null, "garbage", "main-52254069620"])(
+    "returns unknown for %s without a capability",
+    (version) => expect(chatProjectContextSupported(version)).toBeNull(),
+  );
+
+  it("prefers the advertised capability even on backports and custom builds", () => {
+    const caps = ["chat-project-context-v1"];
+    expect(chatProjectContextSupported("0.4.9", caps)).toBe(true);
+    expect(chatProjectContextSupported("main-52254069620", caps)).toBe(true);
+    expect(chatProjectContextSupported(undefined, caps)).toBe(true);
+  });
+
+  it("falls back to the version for unrelated or malformed capabilities", () => {
+    expect(chatProjectContextSupported("0.4.9", ["other"])).toBe(false);
+    expect(chatProjectContextSupported("0.4.10", [])).toBe(true);
+    expect(chatProjectContextSupported("0.4.9", "chat-project-context-v1")).toBe(false);
   });
 
   it("treats git-describe dev builds as supported regardless of base tag", () => {
