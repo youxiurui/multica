@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/projectpermit"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -69,7 +70,13 @@ func (h *Handler) PreviewChatFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := uuidToString(b.Runtime)
-	p := &pendingPreview{request: protocol.ChatPreview{ID: uuidToString(dbid.NewV7()), DaemonID: b.Daemon, ProjectID: uuidToString(b.Project), Directory: b.Path, File: input.File}, result: make(chan protocol.ChatPreviewResult, 1)}
+	p := &pendingPreview{
+		request: protocol.ChatPreview{
+			ID: uuidToString(dbid.NewV7()), DaemonID: b.Daemon, ProjectID: uuidToString(b.Project),
+			Directory: b.Path, File: input.File, OwnerInPlace: !projectpermit.SignedPolicy() && b.OwnerDirectory(),
+		},
+		result: make(chan protocol.ChatPreviewResult, 1),
+	}
 	if _, loaded := h.chatPreviews.LoadOrStore(key, p); loaded {
 		writeError(w, 409, "device preview busy")
 		return

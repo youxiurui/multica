@@ -30,7 +30,9 @@ func ProjectMountIdentity(f *os.File) (string, error) {
 	return fmt.Sprintf("%s:%d", strings.TrimSpace(string(boot)), st.Mnt_id), nil
 }
 
-func OpenProjectMount(root, identity string) (*os.File, error) {
+// Pin a directory on the owner's existing filesystem for --bind-fd.
+// Never recursively expose nested mounts inside the working tree.
+func openProjectDirectory(root string) (*os.File, error) {
 	if runtime.GOARCH != "amd64" || !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" || strings.ContainsAny(root, " \t\n\\") {
 		return nil, errMount
 	}
@@ -47,6 +49,32 @@ func OpenProjectMount(root, identity string) (*os.File, error) {
 		return nil, errMount
 	}
 	f := os.NewFile(uintptr(fd), root)
+	var fs unix.Statfs_t
+	if unix.Fstatfs(fd, &fs) != nil || fs.Flags&unix.ST_RDONLY != 0 {
+		f.Close()
+		return nil, errMount
+	}
+	raw, e := os.ReadFile("/proc/self/mountinfo")
+	if e != nil {
+		f.Close()
+		return nil, errMount
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 4 && strings.HasPrefix(fields[4], root+"/") {
+			f.Close()
+			return nil, errMount
+		}
+	}
+	return f, nil
+}
+
+func OpenProjectMount(root, identity string) (*os.File, error) {
+	f, err := openProjectDirectory(root)
+	if err != nil {
+		return nil, err
+	}
+	fd := int(f.Fd())
 	var fs unix.Statfs_t
 	var st unix.Stat_t
 	const flags = unix.ST_NODEV | unix.ST_NOSUID
@@ -108,6 +136,9 @@ func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 		return errMount
 	}
 	bwrap := os.Getenv("MULTICA_PROJECT_BWRAP")
+	if bwrap == "" {
+		bwrap = "/usr/bin/bwrap"
+	}
 	if !filepath.IsAbs(bwrap) || filepath.Clean(bwrap) != bwrap {
 		return errMount
 	}
@@ -117,6 +148,9 @@ func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 		return err
 	}
 	args = append(args, tools...)
+	if s.toolProfile == "" {
+		args = append(args, "--ro-bind", bwrap, "/usr/bin/bwrap")
+	}
 	// Expose the local Git executable without host templates, config or helpers.
 	if _, err := os.Stat("/usr/bin/git"); err == nil {
 		args = append(args, "--ro-bind", "/usr/bin/git", "/usr/bin/git",
@@ -127,7 +161,7 @@ func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 		args = append(args, "--ro-bind", path, path)
 	}
 	args = append(args, "--symlink", "usr/bin", "/bin", "--symlink", "dash", "/usr/bin/sh")
-	for _, name := range []string{"libc.so.6", "libm.so.6", "libgcc_s.so.1", "libtinfo.so.6", "libselinux.so.1", "libpcre2-8.so.0"} {
+	for _, name := range []string{"libcap.so.2", "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libtinfo.so.6", "libselinux.so.1", "libpcre2-8.so.0"} {
 		args = append(args, "--ro-bind", "/usr/lib/x86_64-linux-gnu/"+name, "/lib/x86_64-linux-gnu/"+name)
 	}
 	args = append(args, "--ro-bind", "/lib64/ld-linux-x86-64.so.2", "/lib64/ld-linux-x86-64.so.2")
@@ -152,7 +186,7 @@ func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 // dedicated, immutable administrator-provisioned tree, never a task path.
 func projectToolArgs(profile string) ([]string, error) {
 	if profile == "" {
-		return []string{"--dir", "/tmp"}, nil
+		return []string{"--tmpfs", "/tmp"}, nil
 	}
 	if profile != "go-node-v1" {
 		return nil, errMount
@@ -190,7 +224,7 @@ func projectToolArgs(profile string) ([]string, error) {
 		path := "/usr/bin/" + name
 		args = append(args, "--ro-bind", path, path)
 	}
-	for _, lib := range []string{"libacl.so.1", "libcap.so.2", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libstdc++.so.6"} {
+	for _, lib := range []string{"libacl.so.1", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libstdc++.so.6"} {
 		args = append(args, "--ro-bind", "/usr/lib/x86_64-linux-gnu/"+lib, "/lib/x86_64-linux-gnu/"+lib)
 	}
 	return args, nil

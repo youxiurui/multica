@@ -296,12 +296,17 @@ describe("useChatController project context", () => {
     h.projects = [project];
     const { result, rerender } = renderHook(() => useChatController());
     expect(result.current.conversation.isReadOnly).toBe(true);
+    expect(result.current.projectAccessDenied).toBe(true);
+    expect(result.current.projectReadOnly).toBe(true);
     h.executionAllowed = true;
     rerender();
     expect(result.current.conversation.isReadOnly).toBe(false);
+    expect(result.current.projectReadOnly).toBe(false);
     h.sessions = [{ ...session, status: "archived" }];
     rerender();
     expect(result.current.conversation.isReadOnly).toBe(true);
+    expect(result.current.projectAccessDenied).toBe(false);
+    expect(result.current.projectReadOnly).toBe(false);
     h.executionAllowed = false;
   });
 
@@ -399,39 +404,30 @@ describe("useChatController project context", () => {
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
   });
 
-  it("creates and selects an empty project chat before permission is available", async () => {
+  it("creates the selected project session on first send without a separate setup step", async () => {
     h.store.activeSessionId = null;
     h.store.selectedAgentId = agentA.id;
     h.store.selectedProjectId = project.id;
     h.sessions = [];
     h.agents = [agentA];
     h.projects = [project];
+    vi.mocked(api.sendChatMessage).mockResolvedValue({
+      message_id: "message-1",
+      task_id: "task-1",
+      created_at: new Date(0).toISOString(),
+    } as Awaited<ReturnType<typeof api.sendChatMessage>>);
     const { result } = renderHook(() => useChatController());
-    expect(result.current.conversation.isReadOnly).toBe(true);
+    expect(result.current.conversation.isReadOnly).toBe(false);
     await act(async () => {
-      await result.current.createProjectChat();
+      expect(await result.current.handleSend("hello")).toBe(true);
     });
+    expect(h.createSessionMutate).toHaveBeenCalledTimes(1);
     expect(h.createSessionMutate).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       agent_id: agentA.id,
       project_id: project.id,
     });
     expect(h.store.setActiveSession).toHaveBeenCalledWith("new-session");
-    expect(result.current.conversation.isReadOnly).toBe(true);
-  });
-
-  it("blocks project execution before lazy session creation", async () => {
-    h.store.activeSessionId = null;
-    h.store.selectedAgentId = agentA.id;
-    h.store.selectedProjectId = project.id;
-    h.sessions = [];
-    h.agents = [agentA];
-    h.projects = [project];
-    const { result } = renderHook(() => useChatController());
-    await act(async () => {
-      expect(await result.current.handleSend("hello")).toBe(false);
-    });
-    expect(h.createSessionMutate).not.toHaveBeenCalled();
   });
 
   it("creates the session untitled and refetches the list once the first send lands", async () => {

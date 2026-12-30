@@ -25,17 +25,42 @@ func (d *Daemon) runMountedChat(ctx context.Context, t Task, provider string, lo
 	if err != nil || a == nil {
 		return TaskResult{}, denied
 	}
-	p, err := projectpermit.Load(t.ChatSessionID)
-	if err != nil || p.Fingerprint != t.ProjectPermitFingerprint || matchProjectPermit(t, d.cfg.DaemonID, p) != nil {
+	direct := !projectpermit.SignedPolicy()
+	var expiry time.Time
+	var mountIdentity string
+	if !direct {
+		p, err := projectpermit.Load(t.ChatSessionID)
+		if err != nil || p.Fingerprint != t.ProjectPermitFingerprint || matchProjectPermit(t, d.cfg.DaemonID, p) != nil {
+			return TaskResult{}, denied
+		}
+		expiry = p.ExpiresAt.Time
+		mountIdentity = p.MountIdentity
+	}
+	executable := os.Getenv("MULTICA_PROJECT_CODEX")
+	if executable == "" {
+		executable = d.agents()["codex"].Path
+	}
+	original, err := os.Lstat(a.RealPath)
+	if err != nil || !original.IsDir() {
 		return TaskResult{}, denied
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	reaped := make(chan bool, 1)
 	root := a.RealPath
-	cfg := agent.Config{ProjectMountIdentity: p.MountIdentity, ExecutablePath: os.Getenv("MULTICA_PROJECT_CODEX"), Logger: logger, TaskID: t.ID, RuntimeID: t.RuntimeID, CodexProjectRoot: root, ProjectHistory: d.projectHistory(t, root), CodexInteraction: func(req protocol.TaskInteraction) protocol.TaskDecision {
-		return d.client.taskInteraction(ctx, t.ID, req)
-	}}
+	cfg := agent.Config{
+		ProjectInPlace:       direct,
+		ProjectMountIdentity: mountIdentity,
+		ExecutablePath:       executable,
+		Logger:               logger,
+		TaskID:               t.ID,
+		RuntimeID:            t.RuntimeID,
+		CodexProjectRoot:     root,
+		ProjectHistory:       d.projectHistory(t, root),
+		CodexInteraction: func(req protocol.TaskInteraction) protocol.TaskDecision {
+			return d.client.taskInteraction(ctx, t.ID, req)
+		},
+	}
 	cfg.ProjectProcessReaped = func(ok bool) {
 		select {
 		case reaped <- ok:
@@ -54,6 +79,10 @@ func (d *Daemon) runMountedChat(ctx context.Context, t Task, provider string, lo
 		return TaskResult{}, err
 	}
 	valid := func() bool {
+		if direct {
+			info, err := os.Lstat(root)
+			return err == nil && os.SameFile(info, original) && !projectpermit.SignedPolicy()
+		}
 		live, e := projectpermit.Load(t.ChatSessionID)
 		return e == nil && live.Fingerprint == t.ProjectPermitFingerprint && matchProjectPermit(t, d.cfg.DaemonID, live) == nil
 	}
@@ -61,7 +90,7 @@ func (d *Daemon) runMountedChat(ctx context.Context, t Task, provider string, lo
 		// No process has been launched yet.
 		return TaskResult{}, d.interruptProject(ctx, t, logger, true)
 	}
-	stop := watchProjectRun(ctx, cancel, p.ExpiresAt.Time, 2*time.Second, valid, func(check context.Context) bool { return d.client.projectAccess(check, t, false) })
+	stop := watchProjectRun(ctx, cancel, expiry, 2*time.Second, valid, func(check context.Context) bool { return d.client.projectAccess(check, t, false) })
 	defer stop()
 	opts := agent.ExecOptions{Cwd: root, ResumeSessionID: t.PriorSessionID, ResumeExpected: t.PriorSessionID != "", Model: t.Agent.Model}
 	res, _, err := d.executeAndDrain(ctx, backend, t.ChatMessage, opts, logger, t.ID, "", new(atomic.Int32))
@@ -101,13 +130,17 @@ func watchProjectRun(ctx context.Context, cancel context.CancelCauseFunc, expiry
 		defer close(done)
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
-		deadline := time.NewTimer(time.Until(expiry))
-		defer deadline.Stop()
+		var expired <-chan time.Time
+		if !expiry.IsZero() {
+			deadline := time.NewTimer(time.Until(expiry))
+			defer deadline.Stop()
+			expired = deadline.C
+		}
 		for {
 			select {
 			case <-watch.Done():
 				return
-			case <-deadline.C:
+			case <-expired:
 				cancel(errProjectInterrupted)
 				return
 			case <-tick.C:
@@ -129,7 +162,7 @@ func watchProjectRun(ctx context.Context, cancel context.CancelCauseFunc, expiry
 }
 
 func minTime(a, b time.Time) time.Time {
-	if a.Before(b) {
+	if !a.IsZero() && a.Before(b) {
 		return a
 	}
 	return b

@@ -101,7 +101,7 @@ vi.mock("./components/chat-thread-list", () => ({
   ),
 }));
 const mockCurrentSession = vi.hoisted(() => ({
-  current: null as { id: string; agent_id: string } | null,
+  current: null as { id: string; agent_id: string; project_id?: string } | null,
 }));
 
 vi.mock("./components/chat-session-header", () => ({
@@ -298,7 +298,8 @@ vi.mock("./components/use-chat-controller", async () => {
         projects: [],
         activeSessionId,
         selectedAgentId: null,
-        activeProjectId: null,
+        activeProjectId: activeSessionId ? mockCurrentSession.current?.project_id ?? null : null,
+        projectAccessDenied: Boolean(activeSessionId && mockCurrentSession.current?.project_id),
         projectContextUnsupported: false,
         isProjectUpdating: false,
         currentSession: mockCurrentSession.current,
@@ -343,7 +344,7 @@ vi.mock("./components/use-chat-controller", async () => {
         handleStartNewChat: mockStartNewChat,
         handleSelectAgent: vi.fn(),
         handleSelectSession: mockSelectSession,
-        handleProjectChange: vi.fn(),
+        handleProjectChange: () => mockSetActiveSession(null),
         advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
         archiveSession: mockArchiveSession,
         setActiveSession: mockSetActiveSession,
@@ -795,6 +796,18 @@ describe("ChatPage archive and session transitions", () => {
     const list = screen.getByTestId("chat-message-list");
     expect(list).toHaveAttribute("data-reveal-key", "session-9");
     expect(list).toHaveAttribute("data-enter-transition", "fade");
+  });
+
+  it("keeps the new draft visible when leaving a read-only project on a phone", () => {
+    layout.width = 390;
+    storeRef.current = { activeSessionId: "session-1" };
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1", project_id: "project-1" };
+    renderPage("session=session-1");
+    fireEvent.click(screen.getByRole("button", { name: "New chat without a project" }));
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "select-thread" })).not.toBeInTheDocument();
+    expect(mockArchiveSession).not.toHaveBeenCalled();
   });
 
   it("returns to the thread list without advancing when archiving in compact layout", () => {

@@ -172,7 +172,8 @@ export function ChatPage() {
   const changeProjectContext = (projectId: string | null) => {
     if (projectId === c.activeProjectId) return;
     c.handleProjectChange(projectId);
-    if (!c.currentSession || projectId !== null) setComposingNew(true);
+    // Removing a project also opens a fresh draft. Keep it visible on phones.
+    setComposingNew(true);
   };
 
   const commandBarHandlersRef = useRef({ handleArchive, changeProjectContext });
@@ -353,7 +354,7 @@ export function ChatPage() {
         inputProjects={c.projects}
         inputProjectId={c.activeProjectId}
         projectAccessDenied={c.projectAccessDenied}
-        createProjectChat={c.createProjectChat}
+        projectReadOnly={c.projectReadOnly}
         inputProjectContextUnsupported={c.projectContextUnsupported}
         onInputProjectChange={changeProjectContext}
         inputIsProjectUpdating={c.isProjectUpdating}

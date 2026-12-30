@@ -78,7 +78,9 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
 export function AgentQuestionBody({ issueId, entry, question, sourceSessionId }: { issueId: string; entry: TimelineEntry; question: AgentQuestion; sourceSessionId?: string }) {
   return (
     <>
-      {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
+      {question.text && (!sourceSessionId || isOpenQuestion(entry)) ? (
+        <ReadonlyContent content={question.text} attachments={entry.attachments} />
+      ) : null}
       {entry.question_dismissed
         ? <DismissedQuestion question={question} />
         : entry.question_answered_at

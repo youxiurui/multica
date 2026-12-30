@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -78,4 +79,31 @@ func (p *Permit) includes(chat string) bool {
 		return len(p.Chats) == 0 && p.Chat == chat
 	}
 	return slices.Contains(p.Chats, chat)
+}
+
+// SignedPolicy is a deployment choice. A missing grant or a partially
+// configured signing policy must never fall back to directory access.
+func SignedPolicy() bool {
+	_, dir := os.LookupEnv("MULTICA_PROJECT_PERMIT_DIR")
+	_, key := os.LookupEnv("MULTICA_PROJECT_PERMIT_PUBLIC_KEY")
+	return dir || key
+}
+
+// DirectoryFingerprint ties the authenticated claim to the owner's existing
+// local resource. It is a consistency check, never a bearer credential.
+func (p Permit) DirectoryFingerprint() (string, error) {
+	if p.Creator != p.DeviceOwner || p.Mode != "in_place" || p.Daemon == "" || !strings.HasPrefix(p.Path, "/") || p.Path == "/" || filepath.Clean(p.Path) != p.Path {
+		return "", ErrDenied
+	}
+	for _, id := range []string{p.Workspace, p.Chat, p.Creator, p.Agent, p.Runtime, p.Project, p.Resource} {
+		if uuid.Validate(id) != nil || len(id) != 36 {
+			return "", ErrDenied
+		}
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", ErrDenied
+	}
+	sum := sha256.Sum256(raw)
+	return "local:" + hex.EncodeToString(sum[:]), nil
 }

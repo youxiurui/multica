@@ -291,3 +291,39 @@ func TestSignedChatClaimStartReplay(t *testing.T) {
 		check(403)
 	})
 }
+
+func TestChatDirectoryOwnerAccess(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database required")
+	}
+	daemon := uuid.NewString()
+	runtime := dbfx.Runtime(t, "project device", testutil.Cols{"daemon_id": daemon, "provider": "codex", "runtime_mode": "local", "owner_id": testUserID})
+	agent := dbfx.Agent(t, "project agent", runtime)
+	project := createChatProjectTestProject(t, testWorkspaceID, "owner", "chat")
+	resource := dbfx.Insert(t, "project_resource", testutil.Cols{"workspace_id": testWorkspaceID, "project_id": project, "resource_type": "local_directory", "resource_ref": `{"daemon_id":"` + daemon + `","local_path":"/example/project"}`, "created_by": testUserID, "label": "project"})
+	req := withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/api/chat/sessions", map[string]any{"project_id": project, "agent_id": agent}))
+	var response ChatSessionResponse
+	testutil.Call(t, testHandler.CreateChatSession, req).Want(201).JSON(&response)
+	cs, err := testHandler.Queries.GetChatSession(t.Context(), parseUUID(response.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(allowed bool) {
+		t.Helper()
+		fp, err := testHandler.TaskService.ChatExecutionFingerprint(t.Context(), testHandler.Queries, cs, cs.CreatorID)
+		if (err == nil) != allowed || (fp != "") != allowed {
+			t.Fatalf("allowed=%v, got %v", allowed, err)
+		}
+	}
+	check(true)
+	dbfx.Exec(t, "UPDATE agent_runtime SET status='offline' WHERE id=$1", runtime)
+	check(false)
+	dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", runtime)
+	other := dbfx.User(t, "Other", uuid.NewString()+"@example.com")
+	dbfx.Exec(t, "UPDATE project_resource SET created_by=$2 WHERE id=$1", resource, other)
+	check(false)
+	dbfx.Exec(t, "UPDATE project_resource SET created_by=$2 WHERE id=$1", resource, testUserID)
+	check(true)
+	t.Setenv("MULTICA_PROJECT_PERMIT_DIR", t.TempDir())
+	check(false)
+}

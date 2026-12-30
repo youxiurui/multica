@@ -11,3 +11,5 @@ func ProjectMount(string) (*os.File, error)                 { return nil, errMou
 func (s *codexProjectSession) mountCommand(*exec.Cmd) error { return errMount }
 
 func OpenProjectMount(string, string) (*os.File, error) { return nil, errMount }
+
+func openProjectDirectory(string) (*os.File, error) { return nil, errMount }

@@ -38,3 +38,26 @@ func TestChatPreviewBoundary(t *testing.T) {
 		t.Fatal("root replaced")
 	}
 }
+
+func TestChatPreviewOwnerDirectory(t *testing.T) {
+	req := protocol.ChatPreview{DaemonID: "device", ProjectID: "project", Directory: "/example/project"}
+	if canPreviewDirectory("device", req) {
+		t.Fatal("unverified preview")
+	}
+	req.OwnerInPlace = true
+	if !canPreviewDirectory("device", req) || canPreviewDirectory("other", req) {
+		t.Fatal("wrong device scope")
+	}
+	t.Setenv("MULTICA_PROJECT_PERMIT_DIR", t.TempDir())
+	if canPreviewDirectory("device", req) {
+		t.Fatal("ignored signed policy")
+	}
+	t.Setenv("MULTICA_CHAT_PREVIEW_ROOTS", `{"project":"/example/project"}`)
+	if !canPreviewDirectory("device", req) {
+		t.Fatal("explicit root denied")
+	}
+	req.Directory = "/other"
+	if canPreviewDirectory("device", req) {
+		t.Fatal("allowed different directory")
+	}
+}

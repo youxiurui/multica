@@ -135,3 +135,80 @@ func TestProjectPermitBinding(t *testing.T) {
 		t.Fatal("revoked")
 	}
 }
+
+func TestProjectDirectoryClaim(t *testing.T) {
+	p := projectpermit.Permit{Workspace: uuid.NewString(), Creator: uuid.NewString(), Chat: uuid.NewString(), Project: uuid.NewString(), Resource: uuid.NewString(), Runtime: uuid.NewString(), Agent: uuid.NewString(), Daemon: uuid.NewString(), Mode: "in_place", Path: filepath.Join(t.TempDir(), "project")}
+	if err := os.Mkdir(p.Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.DeviceOwner = p.Creator
+	fingerprint, err := p.DirectoryFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := json.Marshal(localDirectoryRef{DaemonID: p.Daemon, LocalPath: p.Path})
+	task := Task{StartClaimSupported: true, ProjectPermitFingerprint: fingerprint, ChatSessionID: p.Chat, ProjectID: p.Project, InitiatorID: p.Creator, RuntimeID: p.Runtime, AgentID: p.Agent, WorkspaceID: p.Workspace, ProjectResources: []ProjectResourceData{{ResourceType: "local_directory", ResourceRef: ref, ID: p.Resource}}}
+	check := func(task Task, device string, allowed bool) {
+		t.Helper()
+		a, e := localDirectoryAssignmentForTask(task, device)
+		if (e == nil) != allowed || (a != nil) != allowed {
+			t.Fatalf("allowed=%v, got %v", allowed, e)
+		}
+	}
+	check(task, p.Daemon, true)
+	if runtime.GOOS == "linux" {
+		file := filepath.Join(filepath.Dir(p.Path), "note.txt")
+		if e := os.WriteFile(file, []byte("before"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		req := agent.ProjectFileRequest{ThreadID: "thread", TurnID: "turn", CallID: "call"}
+		req.Arguments.Reason = "test"
+		req.Arguments.Path = file
+		req.Arguments.Operation = "read"
+		decisions := 0
+		ask := func(r protocol.TaskInteraction) protocol.TaskDecision {
+			decisions++
+			if !r.FileOnce || !strings.Contains(r.Detail, file) {
+				t.Fatal("incorrect approval")
+			}
+			if strings.Contains(r.Detail, `"read"`) {
+				return protocol.TaskDecision{Decision: "execute_once", Token: strings.Repeat("t", 40)}
+			}
+			return protocol.TaskDecision{Decision: "deny"}
+		}
+		run := func() (string, error) { return projectFile(task, p.Daemon, req, func() bool { return true }, ask) }
+		if got, err := run(); err != nil || got != "before" {
+			t.Fatalf("read: %q %v", got, err)
+		}
+		req.Arguments.Operation = "append"
+		req.Arguments.Text = "after"
+		req.CallID = "second"
+		if _, err := run(); err == nil || decisions != 2 {
+			t.Fatal("append did not ask separately")
+		}
+		if b, e := os.ReadFile(file); e != nil || string(b) != "before" {
+			t.Fatal("denied write changed file")
+		}
+		req.Arguments.Path = filepath.Join(filepath.Dir(file), ".hidden")
+		if _, err := run(); err == nil || decisions != 2 {
+			t.Fatal("hidden path requested")
+		}
+	}
+
+	check(task, uuid.NewString(), false)
+	changed := task
+	changed.ChatSessionID = uuid.NewString()
+	check(changed, p.Daemon, false)
+	changed = task
+	changed.InitiatorID = uuid.NewString()
+	check(changed, p.Daemon, false)
+	changed = task
+	changed.StartClaimSupported = false
+	check(changed, p.Daemon, false)
+	changed = task
+	changed.ProjectResources = append([]ProjectResourceData(nil), task.ProjectResources...)
+	changed.ProjectResources[0].ResourceRef, _ = json.Marshal(localDirectoryRef{DaemonID: p.Daemon, LocalPath: t.TempDir()})
+	check(changed, p.Daemon, false)
+	t.Setenv("MULTICA_PROJECT_PERMIT_PUBLIC_KEY", "")
+	check(task, p.Daemon, false)
+}

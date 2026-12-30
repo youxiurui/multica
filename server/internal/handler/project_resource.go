@@ -751,6 +751,11 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 	// after the mode was legitimately saved. The row already says worktree; the
 	// claim gate is what stops it from running somewhere that cannot.
 	if refProvided && !refRenameOnly {
+		// A collaborator must not redirect a device owner's trusted resource.
+		if existing.ResourceType == "local_directory" && existing.CreatedBy.Valid && uuidToString(existing.CreatedBy) != userID {
+			writeError(w, http.StatusForbidden, "only the user who linked this directory can change its execution target")
+			return
+		}
 		if !requireWorktreeCapableDaemon(w, r, qtx, project.WorkspaceID, existing.ResourceType, nextRef) {
 			return
 		}

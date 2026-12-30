@@ -444,6 +444,7 @@ type Result struct {
 type Config struct {
 	// CodexProjectRoot selects a project-only native policy. It never enables execution.
 	CodexProjectRoot     string
+	ProjectInPlace       bool
 	ProjectMountIdentity string
 	ProjectHistory       *ProjectHistory
 	ProjectProcessReaped func(bool)

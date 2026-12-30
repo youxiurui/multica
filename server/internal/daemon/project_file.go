@@ -25,6 +25,20 @@ func projectFile(task Task, device string, r agent.ProjectFileRequest, current f
 		op, detail = "write", fmt.Sprintf("single append %q", a.Text)
 	}
 	valid := func() bool {
+		if !projectpermit.SignedPolicy() {
+			dir, err := findLocalDirectoryAssignment(task.ProjectResources, device)
+			if err != nil || dir == nil || checkDirectoryClaim(task, device, dir) != nil {
+				return false
+			}
+			// A project claim grants no external access on its own. Offer
+			// individual visible files alongside the project for approval.
+			parent := filepath.Dir(dir.RealPath)
+			if parent == "/" || !strings.HasPrefix(a.Path, parent+"/") ||
+				strings.HasPrefix(a.Path, dir.RealPath+"/") || strings.Contains(a.Path, "/.") {
+				return false
+			}
+			return current()
+		}
 		p, e := projectpermit.Load(task.ChatSessionID)
 		if e != nil || matchProjectPermit(task, device, p) != nil || strings.HasPrefix(a.Path, p.Path+"/") || !current() {
 			return false

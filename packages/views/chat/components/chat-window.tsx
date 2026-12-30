@@ -373,7 +373,7 @@ export function ChatWindow() {
         inputProjects={c.projects}
         inputProjectId={c.activeProjectId}
         projectAccessDenied={c.projectAccessDenied}
-        createProjectChat={c.createProjectChat}
+        projectReadOnly={c.projectReadOnly}
         onInputProjectChange={c.handleProjectChange}
         inputProjectContextUnsupported={c.projectContextUnsupported}
         inputIsProjectUpdating={c.isProjectUpdating}

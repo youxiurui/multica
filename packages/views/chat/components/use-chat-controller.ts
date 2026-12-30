@@ -160,7 +160,7 @@ export function useChatWorkspaceController(opts?: {
     gcTime: 0,
     refetchInterval: 10000,
   });
-  const projectReadOnly = Boolean(activeProjectId) &&
+  const projectReadOnly = Boolean(activeSessionId && activeProjectId) &&
     (!currentSession || !execution.isSuccess || execution.data?.allowed !== true);
   const createSession = useCreateChatSession();
   const setArchived = useSetChatSessionArchived();
@@ -278,6 +278,7 @@ export function useChatWorkspaceController(opts?: {
   const conversation = useChatConversationCore({
     sessionId: activeSessionId,
     agent: activeAgent,
+    draftProjectId: activeProjectId,
     slashSkillAgent,
     memberRole,
     isActive,
@@ -448,20 +449,10 @@ export function useChatWorkspaceController(opts?: {
     activeSessionId,
     selectedAgentId,
     activeProjectId,
-    projectAccessDenied: projectReadOnly && !isSessionArchived && execution.isSuccess
+    projectAccessDenied: projectReadOnly && !isSessionArchived && !execution.isPending
       ? execution.data?.reason ?? true
       : false,
-    createProjectChat: async () => {
-      if (!activeProjectId || activeSessionId || !activeAgent) return;
-      const id = await ensureSession();
-      if (!id) return;
-      await refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
-      const live = useChatStore.getState();
-      if (getCurrentWsId() === wsId && !live.activeSessionId &&
-          live.selectedProjectId === activeProjectId && live.selectedAgentId === selectedAgentId) {
-        setActiveSession(id);
-      }
-    },
+    projectReadOnly: projectReadOnly && !isSessionArchived,
     projectContextUnsupported: projectContextSupport === false,
     isProjectUpdating:
       !!activeSessionId && !currentSession,

@@ -10,7 +10,7 @@ vi.mock("../../editor/diff-preview", () => ({ DiffPreview: ({ text }: { text: st
 
 it("compares repeated reads and clears the previous file when the path changes", async () => {
   previewChatFile.mockResolvedValueOnce({status:"ready",text:"before"}).mockResolvedValueOnce({status:"ready",text:"after"});
-  render(<QueryClientProvider client={new QueryClient()}><ProjectPreview sessionId="session" create={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><ProjectPreview sessionId="session" /></QueryClientProvider>);
   const path = screen.getByRole("textbox");
   fireEvent.change(path, {target:{value:"a.txt"}});
   fireEvent.click(screen.getByRole("button"));
@@ -26,7 +26,7 @@ it("shows the exact session to authorize only while access is denied", () => {
   const client = new QueryClient();
   const view = (accessDenied: boolean) => (
     <QueryClientProvider client={client}>
-      <ProjectPreview sessionId="original-session" create={vi.fn()} accessDenied={accessDenied} />
+      <ProjectPreview sessionId="original-session" accessDenied={accessDenied} />
     </QueryClientProvider>
   );
   const { rerender } = render(view(true));

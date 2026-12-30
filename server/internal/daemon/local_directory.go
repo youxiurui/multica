@@ -46,9 +46,10 @@ type localDirectoryRef struct {
 // absolute path; the path mutex keys on it so two different routes to the
 // same directory are serialised.
 type localDirectoryAssignment struct {
-	Ref      localDirectoryRef
-	AbsPath  string // user-provided path, cleaned but not symlink-resolved
-	RealPath string // canonical key for the path mutex
+	resourceID string
+	Ref        localDirectoryRef
+	AbsPath    string // user-provided path, cleaned but not symlink-resolved
+	RealPath   string // canonical key for the path mutex
 }
 
 // UsesWorktree reports whether this assignment runs each task in its own git
@@ -122,10 +123,15 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 // user's directory as well.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
 	if task.ChatSessionID != "" && (task.ProjectID != "" || task.IsProjectMainChat || len(task.ProjectResources) > 0) {
-
 		a, err := findLocalDirectoryAssignment(task.ProjectResources, daemonID)
 		if err != nil || a == nil {
 			return nil, projectpermit.ErrDenied
+		}
+		if !projectpermit.SignedPolicy() {
+			if err := checkDirectoryClaim(task, daemonID, a); err != nil {
+				return nil, err
+			}
+			return a, nil
 		}
 		p, err := projectpermit.Load(task.ChatSessionID)
 		if err != nil || matchProjectPermit(task, daemonID, p) != nil {
@@ -227,7 +233,7 @@ func findLocalDirectoryAssignment(resources []ProjectResourceData, daemonID stri
 			return nil, err
 		}
 		match = &localDirectoryAssignment{
-			Ref:      ref,
+			resourceID: r.ID, Ref: ref,
 			AbsPath:  absPath,
 			RealPath: realPath,
 		}
@@ -637,4 +643,28 @@ func matchProjectPermit(task Task, device string, p *projectpermit.Permit) error
 		}
 	}
 	return projectpermit.ErrDenied
+}
+
+// Reconstruct the binding from authenticated task fields and the local
+// daemon ID. Never infer a different directory or consume a signed grant
+// as an unsigned directory claim.
+func checkDirectoryClaim(t Task, device string, a *localDirectoryAssignment) error {
+	if a == nil || !t.StartClaimSupported || t.IsProjectMainChat != (t.ProjectLeadBinding != "") ||
+		a.Ref.DaemonID != device || a.Ref.LocalPath != a.RealPath || a.AbsPath != a.RealPath ||
+		(a.Ref.ExecutionMode != "" && a.Ref.ExecutionMode != localDirectoryModeInPlace) {
+		return projectpermit.ErrDenied
+	}
+	binding := projectpermit.Permit{
+		Workspace: t.WorkspaceID, Chat: t.ChatSessionID,
+		Creator: t.InitiatorID, DeviceOwner: t.InitiatorID,
+		Agent: t.AgentID, Runtime: t.RuntimeID,
+		Project: t.ProjectID, Resource: a.resourceID,
+		Daemon: device, Path: a.RealPath,
+		Mode: localDirectoryModeInPlace, LeadBinding: t.ProjectLeadBinding,
+	}
+	fingerprint, err := binding.DirectoryFingerprint()
+	if err != nil || fingerprint != t.ProjectPermitFingerprint {
+		return projectpermit.ErrDenied
+	}
+	return validateLocalPath(a.RealPath)
 }

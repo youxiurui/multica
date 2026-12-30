@@ -91,6 +91,17 @@ describe("agent question card", () => {
     isPending = false;
   });
 
+  it("keeps the answer summary without pinning old instructions above the chat input", () => {
+    const entry = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z" });
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentQuestionBody issueId={ISSUE} entry={entry} question={entry.question!} sourceSessionId="source" />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("agent-question-answered")).toBeTruthy();
+    expect(screen.queryByTestId("markdown")).toBeNull();
+  });
+
   it("shows the agent's text and the card instead of the Markdown copy", () => {
     render(questionEntry());
     expect(screen.getByText("The filter decides how the export is built.")).toBeTruthy();

@@ -2337,6 +2337,16 @@ describe("ChatInput send keeps composer focus", () => {
 // agent is the one this user may no longer run — and "create an agent" would then
 // send them to build a second agent they do not need.
 describe("ChatInput revoked-access placeholder", () => {
+  it("distinguishes project restrictions from an archived conversation", () => {
+    renderInput({ disabled: true, projectReadOnly: true });
+    expect(editorProps.last?.placeholder).toBe("This project chat is read-only");
+  });
+
+  it("keeps the original archived placeholder for archived chats", () => {
+    renderInput({ disabled: true });
+    expect(editorProps.last?.placeholder).toBe("This chat is archived");
+  });
+
   it("names the revoked permission rather than the archived-session reason", () => {
     renderInput({ disabled: true, agentAccessRevoked: true });
 

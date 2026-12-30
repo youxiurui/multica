@@ -11,11 +11,11 @@ import { useT } from "../../i18n";
 
 export type ProjectAccessDenied = boolean | NonNullable<Awaited<ReturnType<typeof api.chatExecutionAccess>>["reason"]>;
 
-export function ProjectPreview({ sessionId, create, accessDenied, offline }: {
+export function ProjectPreview({ sessionId, accessDenied, offline, onLeaveProject }: {
   accessDenied?: ProjectAccessDenied;
   offline?: boolean;
-  sessionId: string | null | undefined;
-  create: () => Promise<void>;
+  onLeaveProject?: () => void;
+  sessionId: string;
 }) {
   const { t } = useT("chat");
   const [file, setFile] = useState("");
@@ -23,35 +23,24 @@ export function ProjectPreview({ sessionId, create, accessDenied, offline }: {
   const preview = useMutation({
     gcTime: 0,
     retry: false,
-    mutationFn: async () => sessionId ? api.previewChatFile(sessionId, file) : create(),
+    mutationFn: () => api.previewChatFile(sessionId, file),
   });
   const result = preview.data;
   const patch = previous !== undefined && result?.status === "ready" && previous !== result.text
     ? createPatch(file, previous, result.text, undefined, undefined, { maxEditLength: 2000, timeout: 100 })
     : undefined;
-  return (
-    <div className="min-w-0 px-3 py-1">
-      {offline && <p role="status" className="text-caption text-warning">{t(($) => $.input.project_files.missing)}</p>}
-      {sessionId && accessDenied && (
-        <p role="status" className="text-caption text-warning">
-          {typeof accessDenied === "string" && (
-            <>{t(($) => $.input.project_denial[accessDenied])} </>
-          )}
-          {t(($) => $.input.project_read_only)} <code className="select-text break-all">{sessionId}</code>
-        </p>
-      )}
+  const controls = (
+    <>
       <div className="flex gap-2">
-        {sessionId && (
-          <Input value={file} disabled={preview.isPending}
+        <Input value={file} disabled={preview.isPending}
             placeholder={t(($) => $.input.project_files.path)}
             aria-label={t(($) => $.input.project_files.path)}
             onChange={(event) => { setPrevious(undefined); preview.reset(); setFile(event.target.value); }} />
-        )}
         <Button type="button" variant="outline" disabled={preview.isPending} onClick={() => {
           setPrevious(file && result?.status === "ready" ? result.text : undefined);
           preview.mutate();
         }}>
-          {sessionId ? t(($) => $.input.project_files.preview) : t(($) => $.input.project_files.create)}
+          {t(($) => $.input.project_files.preview)}
         </Button>
       </div>
       {patch && <div className="max-h-48 overflow-auto"><DiffPreview text={patch} wrap /></div>}
@@ -60,6 +49,34 @@ export function ProjectPreview({ sessionId, create, accessDenied, offline }: {
       ) : result?.status === "ready" ? (
         <pre className="max-h-48 overflow-auto text-caption">{file ? result.text : t(($) => $.input.project_files.ready)}</pre>
       ) : result ? <p role="alert">{t(($) => $.input.project_files.denied)}</p> : null}
+    </>
+  );
+  return (
+    <div className="min-w-0 px-3 py-1">
+      {offline && accessDenied !== "offline" && (
+        <p role="status" className="text-caption text-warning">{t(($) => $.input.project_files.missing)}</p>
+      )}
+      {accessDenied ? (
+        <>
+          <p role="status" className="text-caption text-warning">
+            {typeof accessDenied === "string" && (
+              <>{t(($) => $.input.project_denial[accessDenied])} </>
+            )}
+            {t(($) => $.input.project_read_only)} <code className="select-text break-all">{sessionId}</code>
+          </p>
+          {onLeaveProject && (
+            <Button type="button" variant="outline" size="sm" onClick={onLeaveProject}>
+              {t(($) => $.input.new_chat_without_project)}
+            </Button>
+          )}
+          <details>
+            <summary className="cursor-pointer text-caption text-muted-foreground">
+              {t(($) => $.input.project_files.preview)}
+            </summary>
+            {controls}
+          </details>
+        </>
+      ) : controls}
     </div>
   );
 }

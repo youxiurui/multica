@@ -12,15 +12,22 @@ import (
 )
 
 type ChatDirectory struct {
-	LeadBinding string      `json:"lead_binding"`
-	DeviceOwner pgtype.UUID `json:"device_owner_id"`
-	Project     pgtype.UUID `json:"project_id"`
-	Agent       pgtype.UUID `json:"agent_id"`
-	Runtime     pgtype.UUID `json:"runtime_id"`
-	Resource    pgtype.UUID `json:"resource_id"`
-	Daemon      string      `json:"daemon_id"`
-	Path        string      `json:"local_path"`
-	Mode        string      `json:"execution_mode"`
+	resourceOwner pgtype.UUID
+	provider      string
+	LeadBinding   string      `json:"lead_binding"`
+	DeviceOwner   pgtype.UUID `json:"device_owner_id"`
+	Project       pgtype.UUID `json:"project_id"`
+	Agent         pgtype.UUID `json:"agent_id"`
+	Runtime       pgtype.UUID `json:"runtime_id"`
+	Resource      pgtype.UUID `json:"resource_id"`
+	Daemon        string      `json:"daemon_id"`
+	Path          string      `json:"local_path"`
+	Mode          string      `json:"execution_mode"`
+}
+
+// OwnerDirectory identifies a local directory linked by its device owner.
+func (b ChatDirectory) OwnerDirectory() bool {
+	return b.DeviceOwner.Valid && b.resourceOwner == b.DeviceOwner && b.Mode == "in_place" && b.provider == "codex"
 }
 
 var (
@@ -81,6 +88,8 @@ func ResolveChatDirectory(ctx context.Context, q *db.Queries, cs db.ChatSession)
 		if found || r.ID != b.Resource || ref.Path != b.Path || ref.Mode != b.Mode || (b.Mode != "in_place" && b.Mode != "worktree") {
 			return ChatDirectory{}, ErrChatDirectory
 		}
+		b.resourceOwner = r.CreatedBy
+		b.provider = rt.Provider
 		found = true
 	}
 	if !found {
@@ -120,6 +129,20 @@ func (s *TaskService) ChatExecutionFingerprint(ctx context.Context, q *db.Querie
 	directory, err := ResolveChatDirectory(ctx, q, cs)
 	if err != nil {
 		return "", err
+	}
+	if !projectpermit.SignedPolicy() {
+		if cs.Status != "active" || !initiator.Valid || cs.CreatorID != initiator || directory.DeviceOwner != initiator || !directory.OwnerDirectory() {
+			return "", ErrChatIsolationRequired
+		}
+		var grant projectpermit.Permit
+		if json.Unmarshal(cs.ProjectBinding, &grant) != nil || grant.Workspace != cs.WorkspaceID.String() || grant.Chat != cs.ID.String() || grant.Creator != initiator.String() {
+			return "", ErrChatDirectory
+		}
+		fingerprint, err := grant.DirectoryFingerprint()
+		if err != nil {
+			return "", ErrChatIsolationRequired
+		}
+		return fingerprint, nil
 	}
 	// Read the signed permit after potentially blocking database lookups.
 	grant, err := projectpermit.Load(cs.ID.String())

@@ -185,6 +185,7 @@ interface ChatInputProps {
    *  one, both are true and "create an agent" would be the wrong instruction. */
   agentAccessRevoked?: boolean;
   agentRuntimeRequired?: boolean;
+  projectReadOnly?: boolean;
   /** Name of the currently selected agent, used in the placeholder. */
   agentName?: string;
   /** Optional custom placeholder used while the composer is active/enabled. */
@@ -265,6 +266,7 @@ export function ChatInput({
   agentArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
+  projectReadOnly,
   agentName,
   placeholderOverride,
   slashSkills,
@@ -1093,7 +1095,9 @@ export function ChatInput({
         ? t(($) => $.input.placeholder_archived_agent)
         : agentRuntimeRequired
           ? t(($) => $.input.placeholder_runtime_required)
-        : t(($) => $.input.placeholder_archived)
+          : projectReadOnly
+            ? t(($) => $.input.placeholder_project_read_only)
+            : t(($) => $.input.placeholder_archived)
         : placeholderOverride
           ? placeholderOverride
           : agentName

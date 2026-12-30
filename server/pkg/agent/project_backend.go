@@ -41,7 +41,9 @@ func NewMountedProject(ctx context.Context, cfg Config, model *ProjectModel) (Ba
 	}
 	for i, path := range []string{root, s.home, s.binary} {
 		var f *os.File
-		if i == 0 {
+		if i == 0 && cfg.ProjectInPlace && cfg.ProjectMountIdentity == "" {
+			f, err = openProjectDirectory(path)
+		} else if i == 0 {
 			f, err = OpenProjectMount(path, cfg.ProjectMountIdentity)
 		} else {
 			f, err = os.Open(path)

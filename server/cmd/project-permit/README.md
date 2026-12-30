@@ -1,4 +1,29 @@
-# Authorize one project chat
+# Project chat execution
+
+By default, the owner of a local Codex device can send the first message
+directly in a project whose in-place directory they linked. The server
+checks the creator, device owner, resource and session at dispatch and
+again while the task runs. The daemon verifies the same directory and
+launches Codex in a private process environment. No per-chat permit or
+dedicated filesystem is required for this mode. Use a trusted local tree
+and trusted host writers. Shared storage cannot prevent a concurrent host
+writer from introducing new hard links after the preflight check.
+
+Update the server and daemon together. The Linux x86-64 execution host
+needs Bubblewrap with file-descriptor bind support (`/usr/bin/bwrap` or
+the trusted absolute path in `MULTICA_PROJECT_BWRAP`), libcap, Codex and
+the parent process's model configuration. The project does not supply
+these settings. The owner can preview visible text files in the project.
+An explicit `MULTICA_CHAT_PREVIEW_ROOTS` mapping takes precedence.
+Outside the project, only individual non-hidden files beneath the project's
+parent can be requested for approval. Reading and appending require
+separate approvals. The command sandbox never mounts the parent directory.
+
+## Optional signed policy
+
+Setting either permit variable below selects signed authorization. Configure
+both on the server and daemon. Missing, invalid, expired or revoked grants
+keep access disabled. This policy retains the dedicated mount requirement.
 
 Build with `go build ./cmd/project-permit` from the server directory.
 Run the trusted binary outside the project on the Linux execution host, in the

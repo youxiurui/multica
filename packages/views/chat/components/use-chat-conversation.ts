@@ -302,6 +302,7 @@ export interface UseChatConversationCoreOptions {
   /** Isolated editor React key override for embedded surfaces. */
   editorKeyOverride?: string;
   /** Optional lazy session creator for surfaces that create sessions on first send. */
+  draftProjectId?: string | null;
   ensureSession?: () => Promise<string | null>;
   /** Optional post-send hook for surface-specific session publishing & draft clearing. */
   onSendAccepted?: (ctx: SendAcceptedContext) => void;
@@ -435,6 +436,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     inputNoAgent: inputNoAgentOverride,
     draftKeyOverride,
     editorKeyOverride,
+    draftProjectId,
     ensureSession,
     onSendAccepted,
     hasUnread = false,
@@ -546,7 +548,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     sessionKey: string;
   } | null>(null);
   const sendScrollNonceRef = useRef(0);
-  const currentSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+  const currentSessionKey = sessionId
+    ? `${wsId}:${sessionId}`
+    : JSON.stringify([wsId, NEW_SESSION_OPTIMISTIC_KEY, agent?.id, draftProjectId]);
 
   const optimisticBaselineById = useMemo(() => {
     const map = new Map<string, ReadonlySet<string>>();
@@ -1042,7 +1046,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       // Snapshot current live pending state (preferring rawPendingTaskRef and
       // checking cache only when a chained FIFO send already updated it) so
       // rapid back-to-back sends never act on stale render state.
-      const originSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+      const originSessionKey = currentSessionKey;
       const priorChain = sendChainsRef.current.get(originSessionKey);
       const livePendingAtStart =
         (priorChain && sessionId
@@ -1391,6 +1395,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     [
       agent,
       cancelChatTask,
+      currentSessionKey,
       ensureSession,
       filterQueuedTask,
       isAgentAccessRevoked,

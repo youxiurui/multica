@@ -111,7 +111,7 @@ export interface ChatConversationBodyProps {
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
   projectAccessDenied?: ProjectAccessDenied;
-  createProjectChat?: () => Promise<void>;
+  projectReadOnly?: boolean;
   inputProjectId?: string | null;
   onInputProjectChange?: (projectId: string | null) => void;
   inputProjectContextUnsupported?: boolean;
@@ -150,7 +150,7 @@ export function ChatConversationBody({
   inputProjects,
   inputProjectId,
   projectAccessDenied,
-  createProjectChat,
+  projectReadOnly,
   onInputProjectChange,
   inputProjectContextUnsupported,
   inputIsProjectUpdating,
@@ -423,8 +423,16 @@ export function ChatConversationBody({
           {statusBanner}
         </CollapsibleSlot>
 
-        {inputProjectId && createProjectChat && (
-          <ProjectPreview key={`preview:${sessionId ?? inputProjectId}`} sessionId={sessionId} offline={rawBanner === "offline"} accessDenied={projectAccessDenied} create={createProjectChat} />
+        {inputProjectId && sessionId && (
+          <ProjectPreview
+            key={`preview:${sessionId}`}
+            sessionId={sessionId}
+            offline={rawBanner === "offline"}
+            accessDenied={projectAccessDenied}
+            onLeaveProject={onInputProjectChange && !inputIsProjectUpdating
+              ? () => onInputProjectChange(null)
+              : undefined}
+          />
         )}
         {sessionId && <ChatFileApprovals key={`files:${sessionId}`} sessionId={sessionId} />}
         {sessionId && <ChatOriginIssues key={`issues:${sessionId}`} sessionId={sessionId} />}
@@ -460,6 +468,7 @@ export function ChatConversationBody({
             canSteerWhileRunning={conversation.canSteerWhileRunning}
             hasOrderedFollowUps={conversation.hasOrderedFollowUps}
             disabled={conversation.inputDisabled}
+            projectReadOnly={projectReadOnly}
             noAgent={conversation.inputNoAgent}
             agentArchived={conversation.isAgentArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
