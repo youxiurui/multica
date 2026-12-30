@@ -11,7 +11,7 @@ let isPending = false;
 const dismissAsync = vi.fn();
 
 vi.mock("@multica/core/issues/mutations", () => ({
-  useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
+  useAnswerCommentQuestion: vi.fn(() => ({ mutateAsync, isPending })),
   useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync, isPending: false }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
@@ -27,7 +27,7 @@ vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
 
-import { CommentBodyContent } from "./agent-question-card";
+import { AgentQuestionBody, CommentBodyContent } from "./agent-question-card";
 import { OpenQuestionVisibilityProvider } from "../hooks/use-offscreen-open-question";
 
 const ISSUE = "issue-1";
@@ -97,6 +97,23 @@ describe("agent question card", () => {
     expect(screen.queryByText("markdown copy of the question")).toBeNull();
     expect(screen.getAllByText("Which orders should the export include?").length).toBeGreaterThan(0);
     expect(screen.getByText("Recommended")).toBeTruthy();
+  });
+
+  it("answers a multi-part card in the originating chat without dismissing it", async () => {
+    const entry = questionEntry();
+    const { useAnswerCommentQuestion } = await import("@multica/core/issues/mutations");
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentQuestionBody issueId={ISSUE} entry={entry} question={entry.question!} sourceSessionId="source" />
+      </QueryClientProvider>,
+    );
+    expect(useAnswerCommentQuestion).toHaveBeenCalledWith(ISSUE, "source");
+    expect(screen.queryByTestId("agent-question-dismiss")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
   });
 
   it("walks every question and submits the whole card once", () => {

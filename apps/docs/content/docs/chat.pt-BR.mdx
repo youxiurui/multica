@@ -13,7 +13,13 @@ O Chat é uma conversa individual entre você e um [agente](/agents), fora do qu
 
 Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
 
-Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
+Crie um chat somente leitura. Envie o ID da sessão ao administrador para verificar o isolamento do dispositivo e autorizar a execução. Alterar ou remover o [projeto](/projects) abre um novo rascunho e mantém a conversa original.
+
+Excluir o projeto arquiva suas conversas permanentemente. O histórico continua disponível para leitura.
+
+Quando um agente cria uma tarefa pelo chat, responda às perguntas aqui ou na tarefa. Vale a primeira resposta válida. Use os comentários da tarefa para complementar o pedido. Uma mensagem comum não concede aprovação.
+
+No Linux, o proprietário configura `MULTICA_CHAT_PREVIEW_ROOTS` com um objeto JSON que associa UUIDs dos projetos aos diretórios absolutos vinculados. Visualize textos de até 64 KiB pelo caminho relativo e repita para comparar.
 
 ## Iniciar uma conversa
 
@@ -154,6 +160,8 @@ Para excluir um chat sem arquivá-lo antes, clique nele com o botão direito na 
 <Callout type="warning">
 Excluir uma conversa não pode ser desfeito e interrompe quaisquer execuções nela que ainda não tenham terminado. Arquive em vez disso quando apenas não precisar dela por enquanto.
 </Callout>
+
+Por padrão, o acesso ao arquivo vale para uma operação. Quando disponível, a autorização por tarefa ou conversa permite repetir leituras ou acréscimos no mesmo arquivo. O texto pode variar. O acesso expira cinco minutos após a solicitação ou ao reiniciar o servidor. A revogação bloqueia usos futuros.
 
 ## Próximos passos
 

@@ -800,6 +800,14 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		resourceRows = append(resourceRows, row)
 	}
+	if bindingRes.Session != nil && (bindingRes.SessionCreated) {
+		pinned, e := qtx.PinChatProjectBinding(r.Context(), db.PinChatProjectBindingParams{SessionID: bindingRes.Session.ID, WorkspaceID: bindingRes.Session.WorkspaceID})
+		if e != nil {
+			writeError(w, 500, "failed to pin lead directory")
+			return
+		}
+		bindingRes.Session = &pinned
+	}
 	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, bindingRes.CancelledTasks...); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
 		return
@@ -1132,6 +1140,14 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 					}
 					return
 				}
+				if bindingRes.Session != nil && (bindingRes.SessionCreated || bindingRes.SessionUpdated) {
+					pinned, e := qtx.PinChatProjectBinding(r.Context(), db.PinChatProjectBindingParams{SessionID: bindingRes.Session.ID, WorkspaceID: bindingRes.Session.WorkspaceID})
+					if e != nil {
+						writeError(w, 500, "failed to pin lead directory")
+						return
+					}
+					bindingRes.Session = &pinned
+				}
 				updated = bindingRes.Project
 			} else {
 				// Clearing the Lead Agent archives the bound main chat session
@@ -1384,11 +1400,11 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := qtx.ClearChatSessionProjectByProject(r.Context(), db.ClearChatSessionProjectByProjectParams{
+	if err := qtx.ArchiveDeletedProjectChats(r.Context(), db.ArchiveDeletedProjectChatsParams{
 		ProjectID:   project.ID,
 		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clear project chat context")
+		writeError(w, http.StatusInternalServerError, "failed to archive project chats")
 		return
 	}
 	// Project-scoped saved views live on the project page; once the project

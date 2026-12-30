@@ -228,6 +228,7 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	chatPreviews           previewQueue
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
 	Queries                *db.Queries

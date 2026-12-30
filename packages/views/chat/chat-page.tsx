@@ -352,6 +352,8 @@ export function ChatPage() {
         }
         inputProjects={c.projects}
         inputProjectId={c.activeProjectId}
+        projectAccessDenied={c.projectAccessDenied}
+        createProjectChat={c.createProjectChat}
         inputProjectContextUnsupported={c.projectContextUnsupported}
         onInputProjectChange={changeProjectContext}
         inputIsProjectUpdating={c.isProjectUpdating}

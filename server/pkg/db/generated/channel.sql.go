@@ -3132,6 +3132,50 @@ func (q *Queries) ResolveChannelChatContextHistoryStart(ctx context.Context, arg
 	return err
 }
 
+const resumeWeComPrivateBinding = `-- name: ResumeWeComPrivateBinding :one
+UPDATE channel_chat_session_binding b
+SET retired_at = NULL, history_end_message_id = NULL,
+    route_revision = (SELECT max(old.route_revision) + 1 FROM channel_chat_session_binding old
+      WHERE old.installation_id = b.installation_id AND old.channel_chat_id = b.channel_chat_id)
+WHERE b.chat_session_id = $1 AND b.installation_id = $2
+  AND b.channel_chat_id = $3 AND b.channel_type = 'wecom' AND b.chat_type = 'p2p'
+  AND b.retired_at IS NOT NULL
+RETURNING b.id, b.chat_session_id, b.installation_id, b.channel_type, b.channel_chat_id, b.chat_type, b.last_message_id, b.last_thread_id, b.config, b.created_at, b.pending_fresh, b.context_revision, b.route_revision, b.retired_at, b.history_start_message_id, b.history_end_message_id, b.history_boundary_pending
+`
+
+type ResumeWeComPrivateBindingParams struct {
+	SessionID      pgtype.UUID `json:"session_id"`
+	InstallationID pgtype.UUID `json:"installation_id"`
+	ChatID         string      `json:"chat_id"`
+}
+
+// The existing session retains its context generation. Rotate only the
+// private delivery route after retiring the current binding in the same tx.
+func (q *Queries) ResumeWeComPrivateBinding(ctx context.Context, arg ResumeWeComPrivateBindingParams) (ChannelChatSessionBinding, error) {
+	row := q.db.QueryRow(ctx, resumeWeComPrivateBinding, arg.SessionID, arg.InstallationID, arg.ChatID)
+	var i ChannelChatSessionBinding
+	err := row.Scan(
+		&i.ID,
+		&i.ChatSessionID,
+		&i.InstallationID,
+		&i.ChannelType,
+		&i.ChannelChatID,
+		&i.ChatType,
+		&i.LastMessageID,
+		&i.LastThreadID,
+		&i.Config,
+		&i.CreatedAt,
+		&i.PendingFresh,
+		&i.ContextRevision,
+		&i.RouteRevision,
+		&i.RetiredAt,
+		&i.HistoryStartMessageID,
+		&i.HistoryEndMessageID,
+		&i.HistoryBoundaryPending,
+	)
+	return i, err
+}
+
 const retireChannelChatSessionBinding = `-- name: RetireChannelChatSessionBinding :one
 UPDATE channel_chat_session_binding
 SET retired_at = now(),

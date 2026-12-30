@@ -65,6 +65,12 @@ Send `/help` in a DM (on Slack, use `@Multica /help`), or @-mention the Bot with
 
 On Slack, `/new` and `/clear` are native slash commands in a DM. A native slash-command payload does not identify a channel thread, so use `@Multica /new [message]` or `@Multica /clear [message]` inside the target thread.
 
+In a private WeCom chat, send `项目` to list projects, `项目 NAME` to filter, or `无项目` for unassigned chats. Send `继续` to list five recent chats. Within five minutes, `继续 2` switches to the second chat if it uses the same agent. Other agents open on the web. Use `新建 NAME` or `新建 无项目` to start a chat.
+
+Project chats stay read-only without verified isolation. The chat owner can approve, deny or withdraw a single file operation before collection on desktop or mobile web without WeCom. Only tasks delivered through an authorized WeCom private chat share that request there.
+
+Reply to a WeCom question in private with `回答 1024 1`, replacing 1024 with the notification number. Use commas for multiple choices and semicolons between questions, as in `回答 1024 1,2；自填 Other`. Only the first valid answer counts.
+
 ## Session isolation
 
 - Feishu/Lark separates sessions by chat; later messages in the same chat continue the same session.
@@ -121,6 +127,10 @@ Both options let the same MCP server list tabs, switch tabs by index and read pa
 `/approve CODE auto` lets the same MCP server perform those actions, create tabs, open HTTP or HTTPS URLs, go back, single-click, hover, find elements and wait. It lasts until this run ends, up to 24 hours. Retries need fresh approval. A click can submit a form, delete data or start a build without another prompt.
 
 Screenshots, reading logs and system commands still need separate approval. You can’t approve sign-in, form input or arbitrary scripts here. Site permissions stay unchanged.
+
+For a WeCom file request, open the same chat in a desktop or mobile browser. Approve or deny access for this turn only. You can withdraw approval until the device collects it.
+
+Use `/revoke 1234abcd` with the approval number to withdraw a one-time file or command approval before the device collects it. On supported devices, revoking collected file access stops the entire turn. Repeat the command to check status. Only confirmed exit counts as revocation. Completed changes remain.
 
 Send `/revoke` in the DM to revoke repeat access even between runs. A successful `/stop` or a backend restart also clears it.
 

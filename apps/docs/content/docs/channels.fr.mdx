@@ -65,6 +65,12 @@ Envoyez `/help` dans un message direct (sur Slack, utilisez `@Multica /help`), o
 
 Sur Slack, `/new` et `/clear` sont des commandes slash natives dans un message direct. La charge utile d'une commande slash native n'identifie pas le fil d'un canal : utilisez donc `@Multica /new [message]` ou `@Multica /clear [message]` dans le fil cible.
 
+Dans WeCom en privé, utilisez `项目`, `项目 NOM` ou `无项目` pour filtrer. Après `继续`, envoyez `继续 2` sous cinq minutes pour changer de discussion avec le même agent. Les autres agents restent sur le web. Utilisez `新建 NOM` ou `新建 无项目` pour créer une discussion.
+
+Sans isolation vérifiée, la discussion reste en lecture seule. Son auteur peut autoriser ou refuser une opération sur un fichier et retirer son accord avant réception sur le Web, même sur mobile, sans WeCom. Seules les tâches transmises par une conversation privée WeCom autorisée y partagent la demande.
+
+En privé sur WeCom, envoyez `回答 1024 1` avec le numéro de la notification à la place de 1024. Séparez les choix par des virgules et les questions par des points-virgules, comme dans `回答 1024 1,2；自填 Autre`. La première réponse valide compte.
+
 ## Isolation des sessions
 
 - Feishu/Lark sépare les sessions par conversation ; les messages suivants d'une même conversation poursuivent la même session.
@@ -121,6 +127,10 @@ Ces deux options permettent uniquement au même serveur MCP de lister les onglet
 `/approve CODE auto` permet en plus au même serveur MCP de créer des onglets, d’ouvrir des URL HTTP ou HTTPS, de revenir en arrière, de faire des clics simples, de survoler ou de rechercher des éléments et d’attendre. L’autorisation expire à la fin de l’exécution en cours, au plus tard après 24 heures. Toute nouvelle tentative exige une nouvelle autorisation. Un clic peut envoyer un formulaire, supprimer des données ou lancer une compilation sans autre confirmation.
 
 Les captures d’écran, la consultation des journaux et les commandes système nécessitent une autorisation distincte. Vous ne pouvez pas approuver ici la connexion, la saisie dans des formulaires ou l’exécution de scripts arbitraires. Les droits du site restent inchangés.
+
+Dans le même chat sur navigateur mobile ou ordinateur, acceptez ou refusez la demande de fichier WeCom pour ce tour uniquement. Vous pouvez retirer votre accord avant réception par l’appareil.
+
+Envoyez `/revoke 1234abcd` avec le numéro pour retirer une autorisation ponctuelle de fichier ou de commande avant sa récupération par l’appareil. Sur les appareils compatibles, révoquer un accès aux fichiers déjà reçu arrête le tour entier. Répétez la commande pour vérifier la confirmation de l’arrêt. Les modifications effectuées restent en place.
 
 Envoyez `/revoke` dans cette conversation privée pour révoquer ces autorisations, même entre deux exécutions. Elles expirent aussi lorsque `/stop` interrompt l’exécution ou que le serveur redémarre.
 

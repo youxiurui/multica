@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/multica-ai/multica/server/internal/projectpermit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -498,6 +499,7 @@ func TestProjectWorkbench_LeadSwapQueuedFollowupAndClearLead(t *testing.T) {
 	// Mark A's opening kickoff as running, then send a queued follow-up message.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE chat_session_id = $1 AND agent_id = $2`, sessionID, agentA)
 	var sent SendChatMessageResponse
+	dbfx.PermitLead(t, sessionID)
 	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 		"content": "Follow-up meant for Lead B after swap",
 	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent)
@@ -741,12 +743,13 @@ func TestProjectWorkbench_LeadSwap_UndeliveredSupplementHandedOffAndDeliveredNot
 			"issue_id":        nil,
 			"status":          "dispatched",
 		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id,initiator_user_id=$2 WHERE id=$1`, taskID, testUserID)
 		dbfx.Insert(t, "chat_message", testutil.Cols{
 			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": prompt,
 		})
 		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+			"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)
 		testutil.Call(t, h.StartTask, req).Want(http.StatusOK)
 		return taskID
@@ -758,6 +761,7 @@ func TestProjectWorkbench_LeadSwap_UndeliveredSupplementHandedOffAndDeliveredNot
 			"content": content,
 			"steer":   true,
 		}), testUserID), "sessionId", sessionID)
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, req).Want(http.StatusCreated).JSON(&sent)
 		return sent
 	}
@@ -946,6 +950,7 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 
 	// Seed an initial human message + an active wakeup before clearing Lead.
 	var firstMsg SendChatMessageResponse
+	dbfx.PermitLead(t, sessionID)
 	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 		"content": "History message 1",
 	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&firstMsg)
@@ -985,6 +990,10 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 		t.Fatalf("check-in unexpectedly re-enabled on rebind A: enabled=%v next=%v", reboundA.CheckinEnabled, reboundA.CheckinNextAt)
 	}
 	sessAfterRebindA, _ := h.Queries.GetChatSession(ctx, parseUUID(sessionID))
+	if h.TaskService.AuthorizeChatExecution(ctx, h.Queries, sessAfterRebindA, sessAfterRebindA.CreatorID) == nil {
+		t.Fatal("previous permit remained valid after rebind to A")
+	}
+
 	if sessAfterRebindA.Status != "active" {
 		t.Fatalf("session status after rebind A = %q, want active", sessAfterRebindA.Status)
 	}
@@ -994,6 +1003,7 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 	}
 
 	// First send after rebind A must succeed (201), NOT 400 archived.
+	dbfx.PermitLead(t, sessionID)
 	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 		"content": "Message after rebind A",
 	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated)
@@ -1011,9 +1021,14 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 		t.Fatalf("check-in unexpectedly re-enabled on rebind B")
 	}
 	sessAfterRebindB, _ := h.Queries.GetChatSession(ctx, parseUUID(sessionID))
+	if h.TaskService.AuthorizeChatExecution(ctx, h.Queries, sessAfterRebindB, sessAfterRebindB.CreatorID) == nil {
+		t.Fatal("previous permit remained valid after rebind to B")
+	}
+
 	if sessAfterRebindB.Status != "active" || uuidToString(sessAfterRebindB.AgentID) != agentB {
 		t.Fatalf("session after rebind B = status:%q agent:%s, want active / %s", sessAfterRebindB.Status, uuidToString(sessAfterRebindB.AgentID), agentB)
 	}
+	dbfx.PermitLead(t, sessionID)
 	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 		"content": "Message after rebind B",
 	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated)
@@ -1167,18 +1182,20 @@ func TestProjectWorkbench_ClearLead_BidirectionalLateAckAndRebind(t *testing.T) 
 				"issue_id":        nil,
 				"status":          "dispatched",
 			})
-			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id,initiator_user_id=$2 WHERE id=$1`, taskID, testUserID)
 			dbfx.Insert(t, "chat_message", testutil.Cols{
 				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Original turn",
 			})
 			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+				"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+				"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 			}), "taskId", taskID)).Want(http.StatusOK)
 			// Mark original turn as having streamed output so deferred cancel settles
 			// the original turn to "Stopped." and isolates supplement draft restore.
 			dbfx.Exec(t, `INSERT INTO task_message (task_id, seq, type, content) VALUES ($1, 1, 'text', 'partial output')`, taskID)
 
 			var sent SendChatMessageResponse
+			dbfx.PermitLead(t, sessionID)
 			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 				"content": "Guidance during clear " + tc.name,
 				"steer":   true,
@@ -1317,12 +1334,13 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 			"max_attempts":      int32(3),
 			"initiator_user_id": testUserID,
 		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id,initiator_user_id=$2 WHERE id=$1`, taskID, testUserID)
 		dbfx.Insert(t, "chat_message", testutil.Cols{
 			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + name,
 		})
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+			"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)).Want(http.StatusOK)
 		return h, bus, proj, sessionID, taskID, agentA, agentB, agentNoRT, rtB
 	}
@@ -1331,6 +1349,7 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 		h, _, proj, sessionID, taskA, agentA, agentB, _, rtB := setupProjectAndRunningTurn(t, "swap-b-fail", 1)
 
 		var delivResp, undelivResp SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": "Already delivered", "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&delivResp)
@@ -1403,6 +1422,7 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 		})
 
 		var undelivResp SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": "Unacked before no-rt swap", "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&undelivResp)
@@ -1438,6 +1458,7 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 
 		// One delivering (claimed) supplement + one pending (never claimed by A) supplement.
 		var delivSup, pendSup SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": "Delivering before disconnect", "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&delivSup)
@@ -1510,6 +1531,7 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 		bus.Subscribe(protocol.EventChatCancelFinalized, func(e events.Event) { finalizedEvts = append(finalizedEvts, e) })
 
 		var pendSup SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": "Unclaimed supplement on deferred retry", "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&pendSup)
@@ -1552,6 +1574,7 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 		h, _, proj, sessionID, taskRoot, agentA, agentB, _, _ := setupProjectAndRunningTurn(t, "sweeper-cross-tx", 1)
 
 		var pendSup SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": "Retained across sweeper tx", "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&pendSup)
@@ -1612,12 +1635,13 @@ func TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead(t *t
 		taskID := dbfx.Task(t, agentID, testutil.Cols{
 			"runtime_id": rtID, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
 		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id,initiator_user_id=$2 WHERE id=$1`, taskID, testUserID)
 		dbfx.Insert(t, "chat_message", testutil.Cols{
 			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": prompt,
 		})
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+			"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)).Want(http.StatusOK)
 		return taskID
 	}
@@ -1649,6 +1673,7 @@ func TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead(t *t
 	}
 
 	var steered SendChatMessageResponse
+	dbfx.PermitLead(t, sessionID)
 	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 		"content": "Steer into B", "steer": true,
 	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&steered)
@@ -1709,7 +1734,7 @@ func TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind
 			taskID := dbfx.Task(t, agentA, testutil.Cols{
 				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
 			})
-			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id,initiator_user_id=$2 WHERE id=$1`, taskID, testUserID)
 			dbfx.Insert(t, "chat_message", testutil.Cols{
 				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + c.name,
 			})
@@ -1717,12 +1742,14 @@ func TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind
 				"task_id": taskID, "seq": 1, "type": "assistant", "content": "working...",
 			})
 			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+				"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+				"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 			}), "taskId", taskID)).Want(http.StatusOK)
 
 			// Steer S1 and have A claim it (status = 'delivering', not yet acked).
 			sup1Text := "Claimed unacked guidance S1 " + c.name
 			var sent1 SendChatMessageResponse
+			dbfx.PermitLead(t, sessionID)
 			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 				"content": sup1Text, "steer": true,
 			}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent1)
@@ -1743,6 +1770,7 @@ func TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind
 			sup2Text := "Unclaimed guidance S2 " + c.name
 			if c.receiptPattern == "delivered_ack_then_cancel_ack" {
 				var sent2 SendChatMessageResponse
+				dbfx.PermitLead(t, sessionID)
 				testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 					"content": sup2Text, "steer": true,
 				}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent2)
@@ -1904,11 +1932,13 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 			"chat_session_id": sessionID, "task_id": taskRoot, "role": "user", "content": rootText,
 		})
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+			"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskRoot)).Want(http.StatusOK)
 
 		// S1: steered, claimed, and CONFIRMED ('delivered') by A.
 		var sent1 SendChatMessageResponse
+		dbfx.PermitLead(t, sessionID)
 		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 			"content": s1Text, "steer": true,
 		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent1)
@@ -1943,6 +1973,7 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 		if gotA := claimOnRuntime(t, h, rtA); gotA != nil {
 			t.Fatalf("stale Lead A claimed %s, want nil", gotA.ID)
 		}
+		dbfx.PermitLead(t, *proj.ChatSessionID)
 		gotB := claimOnRuntime(t, h, rtB)
 		if gotB == nil {
 			t.Fatal("expected Lead B to claim migrated S2 task")
@@ -1974,6 +2005,7 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 		if gotA := claimOnRuntime(t, h, rtA); gotA != nil {
 			t.Fatalf("stale Lead A claimed %s, want nil", gotA.ID)
 		}
+		dbfx.PermitLead(t, *proj.ChatSessionID)
 		gotB := claimOnRuntime(t, h, rtB)
 		if gotB == nil {
 			t.Fatal("expected Lead B to claim reassigned retry task")
@@ -2015,10 +2047,11 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 	t.Run("cross_lead_B_to_A_to_B_with_saved_B_session_still_moves_A_confirmed_S1_to_handoff", func(t *testing.T) {
 		h, proj, sessionID, taskRoot, _, agentB, _, rtB, rootText, s1Text, s2Text := setupConfirmedAndPending(t, "b-a-b-prior")
 
+		dbfx.Task(t, agentB, testutil.Cols{"chat_session_id": sessionID, "runtime_id": rtB, "initiator_user_id": testUserID, "originator_user_id": testUserID, "accountable_user_id": testUserID, "status": "completed", "session_id": "sess-b-earlier", "work_dir": "/fixture/" + rtB, "result": `{"project_resume_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`})
 		// Seed prior saved session state for B (as if B led the project earlier).
 		dbfx.Exec(t, `
 			INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir)
-			VALUES ($1, $2, $3, 'sess-b-earlier', '/tmp/b-earlier')
+			VALUES ($1, $2, $3, 'sess-b-earlier', '/fixture/' || $3::uuid::text)
 			ON CONFLICT (chat_session_id, agent_id) DO UPDATE SET runtime_id = EXCLUDED.runtime_id, session_id = EXCLUDED.session_id, work_dir = EXCLUDED.work_dir
 		`, sessionID, agentB, rtB)
 
@@ -2029,6 +2062,7 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 			"lead_agent_id": agentB,
 		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
 
+		dbfx.PermitLead(t, *proj.ChatSessionID)
 		gotB := claimOnRuntime(t, h, rtB)
 		if gotB == nil {
 			t.Fatal("expected Lead B to claim reassigned retry task")
@@ -2085,6 +2119,7 @@ func TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppresses
 			cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
 			sessionID := *proj.ChatSessionID
 
+			dbfx.PermitLead(t, sessionID)
 			rootText := "Original prompt " + c.name
 			supText := "Confirmed guidance " + c.name
 
@@ -2097,12 +2132,14 @@ func TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppresses
 				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": rootText,
 			})
 			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+				"project_permit_fingerprint": leadStartFingerprint(t, sessionID),
+				"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 			}), "taskId", taskID)).Want(http.StatusOK)
 
 			var supMsgID string
 			if c.withConfirmedSup {
 				var sent SendChatMessageResponse
+				dbfx.PermitLead(t, sessionID)
 				testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
 					"content": supText, "steer": true,
 				}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent)
@@ -2321,4 +2358,14 @@ func TestProjectWorkbench_QuietHours(t *testing.T) {
 	if err != nil || !resumed.CheckinEnabled || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed, err)
 	}
+}
+
+func leadStartFingerprint(t *testing.T, session string) string {
+	t.Helper()
+	dbfx.PermitLead(t, session)
+	permit, err := projectpermit.Load(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return permit.Fingerprint
 }

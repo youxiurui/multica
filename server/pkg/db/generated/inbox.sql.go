@@ -1386,6 +1386,59 @@ func (q *Queries) ListSnoozedInbox(ctx context.Context, arg ListSnoozedInboxPara
 	return items, nil
 }
 
+const listWeComQuestionTargets = `-- name: ListWeComQuestionTargets :many
+SELECT c.id, c.question, c.question_answered_at, c.deleted_at, i.archived
+FROM inbox_item i
+JOIN comment c ON c.workspace_id = i.workspace_id AND c.issue_id = i.issue_id
+   AND c.id::text = i.details->>'comment_id'
+WHERE i.workspace_id = $1 AND i.recipient_type = 'member'
+  AND i.recipient_id = $2 AND i.type = 'agent_question'
+  AND right(i.id::text, 12) = $3::text
+LIMIT 2
+`
+
+type ListWeComQuestionTargetsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	Suffix      string      `json:"suffix"`
+}
+
+type ListWeComQuestionTargetsRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	Question           []byte             `json:"question"`
+	QuestionAnsweredAt pgtype.Timestamptz `json:"question_answered_at"`
+	DeletedAt          pgtype.Timestamptz `json:"deleted_at"`
+	Archived           bool               `json:"archived"`
+}
+
+// Include closed rows when detecting ambiguous short codes. Never redirect
+// an old answer to the newest open question.
+func (q *Queries) ListWeComQuestionTargets(ctx context.Context, arg ListWeComQuestionTargetsParams) ([]ListWeComQuestionTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listWeComQuestionTargets, arg.WorkspaceID, arg.RecipientID, arg.Suffix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWeComQuestionTargetsRow{}
+	for rows.Next() {
+		var i ListWeComQuestionTargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Question,
+			&i.QuestionAnsweredAt,
+			&i.DeletedAt,
+			&i.Archived,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInboxIssueSnooze = `-- name: LockInboxIssueSnooze :exec
 SELECT pg_advisory_xact_lock(
     hashtextextended(

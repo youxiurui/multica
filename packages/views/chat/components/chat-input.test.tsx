@@ -1102,24 +1102,6 @@ describe("ChatInput project context", () => {
     resource_count: 0,
   };
 
-  it("warns next to the chip when the agent's daemon cannot apply the project description", () => {
-    renderInput({
-      projects: [sampleProject],
-      projectId: "project-alpha",
-      onProjectChange: vi.fn(),
-      projectContextUnsupported: true,
-    });
-
-    expect(
-      screen.getByText(
-        "Project description won't apply — this agent's daemon needs an upgrade",
-      ),
-    ).toBeInTheDocument();
-    // Soft gate: the warning must not lock the control.
-    expect(
-      screen.getByRole("button", { name: "Change project context" }),
-    ).not.toBeDisabled();
-  });
 
   it("shows no daemon warning when support is current or unknown", () => {
     renderInput({
@@ -1146,6 +1128,20 @@ describe("ChatInput project context", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change project context" }));
 
     expect(onProjectChange).toHaveBeenCalledWith(null);
+  });
+
+  it("locks only the project editor when permission expires and unlocks it on renewal", () => {
+    const props = { projects: [sampleProject], projectId: "project-alpha", onProjectChange: vi.fn() };
+    const view = renderInput(props);
+    const locked = () => screen.getByTestId("editor").closest("[inert]");
+    expect(locked()).toBeNull();
+    view.rerender(element({ ...props, disabled: true }));
+    expect(locked()).not.toBeNull();
+    const picker = screen.getByRole("button", { name: "Change project context" });
+    expect(picker.closest("[inert]")).toBeNull();
+    expect(picker).toBeEnabled();
+    view.rerender(element(props));
+    expect(locked()).toBeNull();
   });
 
   it("allows removing project context while the agent is running", () => {

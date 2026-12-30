@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "Revogar acesso futuro",
+    "repeat": "O acesso por tarefa ou conversa permite repetir até expirar. O texto adicionado pode variar.",
+    "task": "Permitir nesta tarefa",
+    "session": "Permitir nesta conversa",
+    "once": "Acesso único ao arquivo",
+    "active": "Acesso ativo",
+    "revoking": "Parando…",
+    "offline": "Dispositivo offline ou sem resposta",
+    "ended": "Turno encerrado",
+    "stopped": "Interrompido e revogado",
+    "stop": "Revogar e parar o turno",
+    "title": "Acesso a arquivos neste turno",
+    "approve": "Aprovar",
+    "deny": "Negar",
+    "revoke": "Retirar antes do recebimento",
+    "error": "Decisão não salva. Verifique a solicitação."
+  },
   "page": {
     "title": "Chat",
     "no_agent_title": "Nenhum agente para conversar ainda",
@@ -48,6 +66,9 @@
     "change_project_context": "Alterar contexto do projeto",
     "remove_project_context": "Remover contexto do projeto",
     "no_projects": "Nenhum projeto ainda",
+    "project_files": {"create": "Criar chat somente leitura", "path": "Caminho relativo", "preview": "Visualizar", "ready": "Diretório verificado", "denied": "Prévia indisponível", "missing": "Dispositivo ou diretório indisponível"},
+    "project_denial": {"expired": "Permissão expirada.", "device": "Dispositivo original alterado ou indisponível.", "directory": "Pasta vinculada alterada ou indisponível.", "offline": "Dispositivo offline."},
+    "project_read_only": "Somente leitura. Peça ao administrador para verificar a permissão de execução da sessão",
     "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização",
     "steer": "Direcionar",
     "queue": "Na fila",

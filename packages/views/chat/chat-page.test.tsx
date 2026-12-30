@@ -41,6 +41,9 @@ const mockSelectSession = vi.hoisted(() => vi.fn());
 // a ref-driven fake the tests can steer. The thread-list stub stays
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
+vi.mock("./components/chat-file-approvals", () => ({ ChatFileApprovals: () => null }));
+vi.mock("./components/chat-origin-issues", () => ({ ChatOriginIssues: () => null }));
+
 vi.mock("./components/chat-message-list", () => ({
   ChatMessageList: ({
     revealKey,

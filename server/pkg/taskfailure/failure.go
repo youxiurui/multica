@@ -219,6 +219,7 @@ const (
 	// dispatch.ReasonRuntimeAccessDenied so admission blocks and persisted
 	// settlement failures surface the same recovery guidance.
 	ReasonRuntimeAccessDenied Reason = "runtime_access_denied"
+	ReasonProjectNotDelivered Reason = "project_not_delivered"
 
 	// Agent process side: failure surfaced by the agent CLI / SDK as
 	// an error string. Classify(rawError) is responsible for picking

@@ -13,10 +13,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// A chat bound to a private project (MUL-8472) hands the project's title,
-// description and resources to every run. A member removed from the project
-// keeps the chat, so the claim must stop carrying the project then.
-func TestPrivateProjectChatClaimDropsContextAfterRemoval(t *testing.T) {
+// Private project membership alone cannot authorize an unbound claim.
+func TestPrivateProjectChatRejectsUnboundClaim(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -77,21 +75,11 @@ func TestPrivateProjectChatClaimDropsContextAfterRemoval(t *testing.T) {
 			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 				t.Fatal(err)
 			}
-			if resp.Task == nil || resp.Task.ID != taskID {
-				t.Fatalf("claimed task = %+v, want %s", resp.Task, taskID)
+			if resp.Task != nil {
+				t.Fatal("unbound project task delivered", taskID)
 			}
-			if tc.removed {
-				if resp.Task.ProjectID != "" || resp.Task.ProjectTitle != "" || resp.Task.ProjectDescription != "" {
-					t.Fatalf("claim after removal carries the private project: %+v", resp.Task)
-				}
-				// The session keeps its binding; access coming back restores it.
-				if n := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE id = $1 AND project_id = $2`, sessionID, projectID); n != 1 {
-					t.Fatal("the claim cleared the session's project")
-				}
-				return
-			}
-			if resp.Task.ProjectID != projectID || resp.Task.ProjectTitle != marker+" secret project" {
-				t.Fatalf("project member's claim lacks the project: %+v", resp.Task)
+			if n := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE id=$1 AND project_id=$2`, sessionID, projectID); n != 1 {
+				t.Fatal("lost project binding")
 			}
 		})
 	}

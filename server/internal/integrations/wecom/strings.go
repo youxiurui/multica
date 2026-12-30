@@ -118,8 +118,10 @@ func resolveLocale(s string) Locale {
 }
 
 type controlCopy struct {
+	Withdrawn, Revoking, OfflineGrant, EndedGrant, StoppedGrant                              string
 	Private, Usage, None, Failed, Stopped, Expired, Denied, Approved, Answered               string
-	Command, Files, Permissions, Question, Browser, Ask, Choose                              string
+	ReuseFile, RevokeFile                                                                    string
+	Command, Files, Permissions, SingleFile, Question, Browser, Ask, Choose                  string
 	BrowserAuto, ApprovedAuto, BrowserRun, BrowserTimed, ApprovedRun, ApprovedTimed, Revoked string
 }
 
@@ -127,6 +129,7 @@ type controlCopy struct {
 // the adapter can say is a field here; nothing is built by concatenating
 // fragments elsewhere.
 type copyPack struct {
+	Chat chatCopy
 	// AgentOffline / AgentArchived answer an engine outcome.
 	AgentOffline  string
 	AgentArchived string
@@ -402,6 +405,37 @@ type progressCopy struct {
 
 var copyPacks = map[Locale]copyPack{
 	LocaleZhHans: {
+		Chat: chatCopy{
+			Unavailable:     "暂时无法读取会话，请在网页查看。",
+			EmptyProjects:   "没有可查看的项目。",
+			ProjectHint:     "发送「项目 项目名」查看最近会话。\n",
+			Duplicate:       "项目重名，请在网页选择。",
+			NewHint:         "请发送「新建 项目名」或「新建 无项目」。",
+			NewFailed:       "无法新建，请检查设备、目录和权限。",
+			NewReadOnly:     "已切换到新会话（只读） · ",
+			NewPlain:        "已切换到新的无项目会话。",
+			Invalid:         "编号无效或已过期，请重新发送「继续」。",
+			PlainHint:       "发送「无项目」查看未关联项目的会话。",
+			Unknown:         "设备未知",
+			Untitled:        "未命名会话",
+			OtherAgent:      "此会话使用其他智能体，请在网页继续。",
+			SwitchFailed:    "未切换，请检查设备、目录、权限及待处理任务。",
+			Switched:        "已切换",
+			ReadOnly:        "（只读）",
+			Changed:         "会话已变更或不可用，请重新发送「继续」。",
+			Empty:           "没有可查看的会话。",
+			Recent:          "最近会话（5 分钟内发送「继续 编号」切换同一智能体的会话）\n",
+			VerifyFailed:    "无法验证当前会话，消息未发送。",
+			Missing:         "当前会话不可用，请重新选择。",
+			Binding:         "设备离线、权限或会话绑定已变更，消息未发送。",
+			ReadOnlyBlocked: "当前项目会话只读，消息未发送。",
+			AnswerHint:      "\n回复「回答 %d 1」选第一项。多选用逗号，多题按顺序用分号分隔，自填用「自填 内容」。",
+			Usage:           "请发送「回答 编号 1」。多题示例「回答 编号 1；1,2；自填 补充内容」。",
+			Expired:         "问题编号无效、已失效或无权回答，请查看原任务。",
+			Answered:        "该问题已回答，不会重复提交。",
+			Submitted:       "回答已提交，可在原任务查看。",
+			SubmitFailed:    "该问题已回答或暂时无法继续，请查看原任务。",
+		},
 		AgentOffline:  "⚠️ 智能体当前不在线，你的消息已收到，等它上线后会处理。",
 		AgentArchived: "⚠️ 该智能体已归档，无法回复。请联系工作区管理员。",
 		FreshPending:  "✅ 已准备从空上下文运行。你的下一条聊天消息仍会进入当前对话，但不会带上之前的上下文。",
@@ -422,8 +456,9 @@ var copyPacks = map[Locale]copyPack{
 			BrowserTimed:  "\n30 分钟内有效，含本对话在同一设备上新建的运行\n/approve %s 30m",
 			ApprovedRun:   "已允许本次运行在同一 MCP 服务上列出或切换标签页、读取页面快照，最长 24 小时。发送 /revoke 可撤销。",
 			ApprovedTimed: "已允许同一 MCP 服务列出或切换标签页、读取页面快照，有效期 30 分钟。仅限本对话和当前设备，包括之后新建的运行。发送 /revoke 可撤销。",
-			Revoked:       "已撤销本私聊的浏览器授权。已开始的操作不受影响。",
-			Command:       "Codex 请求执行命令", Files: "Codex 请求修改文件", Permissions: "Codex 请求本轮权限", Question: "Codex 等待你的选择",
+			Withdrawn:     "已撤回，设备尚未领取。", Revoking: "撤销中，正在等待原轮次停止确认。", OfflineGrant: "设备离线或未响应，尚未确认停止。", EndedGrant: "该轮次已结束。", StoppedGrant: "已确认原轮次停止，授权已撤销。",
+			Revoked: "已撤销本私聊的浏览器授权。已开始的操作不受影响。",
+			Command: "Codex 请求执行命令", Files: "Codex 请求修改文件", Permissions: "Codex 请求本轮权限", SingleFile: "Codex 请求单次文件操作", ReuseFile: "默认单次。允许重复读取或追加到同一文件（追加内容可变），最多 5 分钟。任务 /approve %s task，会话 /approve %s session，撤销 /revoke %s", RevokeFile: "已撤销后续访问，已领取的操作不受影响。", Question: "Codex 等待你的选择",
 			Ask:    "%s\n%s\n请核对以上内容，5 分钟内回复\n仅同意这一次请发送 /approve %s\n拒绝请发送 /deny %s",
 			Choose: "%s\n%s\n请在 5 分钟内回复\n/answer %s 序号或答案\n或发送 /deny %s 拒绝回答。请勿发送密码或密钥。",
 		},
@@ -528,6 +563,37 @@ var copyPacks = map[Locale]copyPack{
 		InboxTypeFallback: "新消息",
 	},
 	LocaleEn: {
+		Chat: chatCopy{
+			Unavailable:     "Chat unavailable. Open Multica.",
+			EmptyProjects:   "No visible projects.",
+			ProjectHint:     "Send 项目 followed by the project name to see recent chats.\n",
+			Duplicate:       "Multiple projects match. Select one in Multica.",
+			NewHint:         "Send 新建 followed by a project name or 无项目.",
+			NewFailed:       "Cannot create chat. Check device, folder and permissions.",
+			NewReadOnly:     "Switched to a new read-only chat · ",
+			NewPlain:        "Switched to a new chat without a project.",
+			Invalid:         "Invalid or expired number. Send 继续 again.",
+			PlainHint:       "Send 无项目 to list chats without a project.",
+			Unknown:         "Unknown device",
+			Untitled:        "Untitled chat",
+			OtherAgent:      "This chat uses another agent. Continue in Multica.",
+			SwitchFailed:    "Could not switch. Check device, folder, permissions and pending tasks.",
+			Switched:        "Switched",
+			ReadOnly:        " (read-only)",
+			Changed:         "Chat changed or unavailable. Send 继续 again.",
+			Empty:           "No visible chats.",
+			Recent:          "Recent chats. Within five minutes, send 继续 and a number to switch chats with this agent.\n",
+			VerifyFailed:    "Could not verify chat. Message not sent.",
+			Missing:         "Chat unavailable. Choose again.",
+			Binding:         "Device offline or permissions or binding changed. Message not sent.",
+			ReadOnlyBlocked: "Project chat is read-only. Message not sent.",
+			AnswerHint:      "\nReply with 回答 %d 1 for the first option. Separate choices with commas and questions with semicolons. Start custom text with 自填 and a space.",
+			Usage:           "Send 回答 followed by the number and answer.",
+			Expired:         "Question unavailable. Check the original issue.",
+			Answered:        "Already answered. No duplicate sent.",
+			Submitted:       "Answer submitted. Check the original issue.",
+			SubmitFailed:    "Already answered or unavailable. Check the original issue.",
+		},
 		AgentOffline:  "⚠️ The agent is offline right now. Your message was received and will be handled once it's back.",
 		AgentArchived: "⚠️ This agent has been archived and can't reply. Please contact your workspace admin.",
 		FreshPending:  "✅ Fresh start ready. Your next message stays in this chat but runs without the earlier context.",
@@ -548,8 +614,9 @@ var copyPacks = map[Locale]copyPack{
 			BrowserTimed:  "\n30 minutes (includes new runs in this conversation on this runtime)\n/approve %s 30m",
 			ApprovedRun:   "Tab listing, switching and page snapshots allowed for this MCP server during this run for up to 24 hours. Send /revoke to end access.",
 			ApprovedTimed: "Tab listing, switching and page snapshots allowed for this MCP server for 30 minutes, including new runs in this conversation on this runtime. Send /revoke to end access.",
-			Revoked:       "Browser grants revoked for this DM. Actions already started are unaffected.",
-			Command:       "Codex requests command execution", Files: "Codex requests file changes", Permissions: "Codex requests permissions for this turn", Question: "Codex needs your input",
+			Withdrawn:     "Withdrawn before collection.", Revoking: "Revocation pending. Waiting for the turn to stop.", OfflineGrant: "Device offline or unresponsive. Stop not confirmed.", EndedGrant: "This turn has ended.", StoppedGrant: "Turn stopped. Access revoked.",
+			Revoked: "Browser grants revoked for this DM. Actions already started are unaffected.",
+			Command: "Codex requests command execution", Files: "Codex requests file changes", Permissions: "Codex requests permissions for this turn", SingleFile: "Codex requests a one-time file operation", ReuseFile: "Optional repeat access for the same operation and file (append text may vary), up to 5 min. /approve %s task · /approve %s session · /revoke %s", RevokeFile: "Future access revoked. Collected operations are unaffected.", Question: "Codex needs your input",
 			Ask:    "%s\n%s\nCheck the request and reply within 5 minutes.\n/approve %s\n/deny %s",
 			Choose: "%s\n%s\nReply within 5 minutes.\n/answer %s NUMBER_OR_ANSWER\n/deny %s\nNever send secrets.",
 		},
@@ -653,4 +720,45 @@ var copyPacks = map[Locale]copyPack{
 		},
 		InboxTypeFallback: "Notification",
 	},
+}
+
+const (
+	cmdProject = "项目"
+	cmdNew     = "新建"
+	cmdNone    = "无项目"
+	cmdResume  = "继续"
+	cmdAnswer  = "回答"
+	cmdCustom  = "自填 "
+)
+
+type chatCopy struct {
+	Unavailable     string
+	EmptyProjects   string
+	ProjectHint     string
+	Duplicate       string
+	NewHint         string
+	NewFailed       string
+	NewReadOnly     string
+	NewPlain        string
+	Invalid         string
+	PlainHint       string
+	Unknown         string
+	Untitled        string
+	OtherAgent      string
+	SwitchFailed    string
+	Switched        string
+	ReadOnly        string
+	Changed         string
+	Empty           string
+	Recent          string
+	VerifyFailed    string
+	Missing         string
+	Binding         string
+	ReadOnlyBlocked string
+	AnswerHint      string
+	Usage           string
+	Expired         string
+	Answered        string
+	Submitted       string
+	SubmitFailed    string
 }

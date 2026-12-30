@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/multica-ai/multica/server/internal/projectpermit"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,6 +121,26 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 // assignment" there to free the lock would have silently moved chat out of the
 // user's directory as well.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
+	if task.ChatSessionID != "" && (task.ProjectID != "" || task.IsProjectMainChat || len(task.ProjectResources) > 0) {
+
+		a, err := findLocalDirectoryAssignment(task.ProjectResources, daemonID)
+		if err != nil || a == nil {
+			return nil, projectpermit.ErrDenied
+		}
+		p, err := projectpermit.Load(task.ChatSessionID)
+		if err != nil || matchProjectPermit(task, daemonID, p) != nil {
+			return nil, projectpermit.ErrDenied
+		}
+		f, err := agent.OpenProjectMount(a.RealPath, p.MountIdentity)
+		if err != nil {
+			return nil, err
+		}
+		f.Close()
+		return a, nil
+	}
+	if daemonID == "" {
+		return nil, nil
+	}
 	if task.IsLeaderTask || task.QuickCreatePrompt != "" {
 		return nil, nil
 	}
@@ -589,4 +611,30 @@ func (l *LocalPathLocker) releaser(realPath string, entry *pathLockEntry) func()
 			_ = realPath
 		})
 	}
+}
+
+func verifyProjectPermit(task Task, device string) error {
+	p, err := projectpermit.Load(task.ChatSessionID)
+	if err != nil {
+		return err
+	}
+	return matchProjectPermit(task, device, p)
+}
+func matchProjectPermit(task Task, device string, p *projectpermit.Permit) error {
+	if task.IsProjectMainChat != (p.LeadBinding != "") || task.ProjectLeadBinding != p.LeadBinding || device != p.Daemon || task.InitiatorID != p.Creator || task.WorkspaceID != p.Workspace || task.ProjectID != p.Project || task.AgentID != p.Agent || task.RuntimeID != p.Runtime {
+		return projectpermit.ErrDenied
+	}
+	a, err := findLocalDirectoryAssignment(task.ProjectResources, device)
+	if err != nil || a == nil || a.RealPath != p.Path || a.AbsPath != p.Path || a.Ref.LocalPath != p.Path || (a.Ref.ExecutionMode != "" && a.Ref.ExecutionMode != localDirectoryModeInPlace) || validateLocalPath(p.Path) != nil {
+		return projectpermit.ErrDenied
+	}
+	for _, r := range task.ProjectResources {
+		if r.ResourceType == localDirectoryResourceType && r.ID == p.Resource {
+			var ref localDirectoryRef
+			if json.Unmarshal(r.ResourceRef, &ref) == nil && ref.DaemonID == device && ref.LocalPath == p.Path {
+				return nil
+			}
+		}
+	}
+	return projectpermit.ErrDenied
 }

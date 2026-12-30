@@ -1189,6 +1189,18 @@ export const ChatMessageSchema = z.object({
   wakeup_id: z.string().nullish().catch(undefined),
 }).loose();
 
+export const ChatPreviewSchema = z.object({
+  status: z.enum(["ready", "invalid_directory", "unsupported", "denied"]).catch("denied"),
+  text: z.string().default(""),
+});
+
+export const ChatOriginIssuesSchema = z.array(z.object({
+  id: z.string().uuid(),
+  identifier: z.string(),
+  title: z.string().default(""),
+  status: z.string().default(""),
+}));
+
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
 export const EMPTY_CHAT_MESSAGE_LIST: ChatMessage[] = [];
 
@@ -2933,6 +2945,7 @@ const ChatChannelSourceSchema = z.object({
 }).loose();
 
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
+  project_deleted: z.boolean().optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string().default(""),
   agent_id: z.string().default(""),
@@ -6078,3 +6091,20 @@ export const GithubStarCheckResponseSchema = z.object({
 export const GithubStarActionResponseSchema = z.object({
   ok: z.boolean().catch(false),
 });
+
+export const ChatExecutionAccessSchema = z.object({
+  allowed: z.boolean(),
+  reason: z.enum(["expired", "device", "directory", "offline"]).optional().catch(undefined),
+});
+
+export const ChatFileApprovalsSchema = z.array(z.object({
+  state: z.enum(["active", "revoking", "offline", "ended", "stopped"]).optional(),
+  code: z.string().regex(/^[0-9a-f]{8}$/),
+  detail: z.string().min(1),
+  approved: z.boolean(),
+  task: z.string().uuid(),
+  runtime: z.string().uuid(),
+  expires: z.string().datetime(),
+  scope: z.enum(["turn", "once", "task", "session"]),
+  reusable: z.boolean().optional(),
+}));

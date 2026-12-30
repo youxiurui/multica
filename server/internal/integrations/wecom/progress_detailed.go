@@ -36,6 +36,10 @@ func progressChatLink(ctx context.Context, q transcriptLookup, h streamHandle, w
 	if !detailedProgress() || h.Level != progressLevelDetail || h.ChatType != chatTypeSingleInt || !workspace.Valid || !session.Valid {
 		return ""
 	}
+	return chatSessionLink(ctx, q, h.Locale, workspace, session)
+}
+
+func chatSessionLink(ctx context.Context, q transcriptLookup, locale Locale, workspace, session pgtype.UUID) string {
 	base := inboxAppURL()
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(base, "()<> \r\n") {
@@ -50,7 +54,7 @@ func progressChatLink(ctx context.Context, q transcriptLookup, h streamHandle, w
 			segment = url.PathEscape(ws.Slug)
 		}
 	}
-	return fmt.Sprintf("[%s](%s/%s/chat?session=%s)", copyFor(h.Locale).Progress.ResultLink, base, segment, util.UUIDToString(session))
+	return fmt.Sprintf("[%s](%s/%s/chat?session=%s)", copyFor(locale).Progress.ResultLink, base, segment, util.UUIDToString(session))
 }
 
 // Codex emits this UI marker as commentary. Match the complete directive

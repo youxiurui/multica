@@ -133,6 +133,24 @@ func (q *Queries) AdvanceCancelledChatSessionPointer(ctx context.Context, taskID
 	return err
 }
 
+const archiveDeletedProjectChats = `-- name: ArchiveDeletedProjectChats :exec
+UPDATE chat_session
+SET status = 'archived', pinned_at = NULL
+WHERE project_id = $1 AND workspace_id = $2
+`
+
+type ArchiveDeletedProjectChatsParams struct {
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Keep the original project ID so deletion cannot turn a chat into an unscoped session.
+// Do not touch updated_at: context cleanup is not chat activity.
+func (q *Queries) ArchiveDeletedProjectChats(ctx context.Context, arg ArchiveDeletedProjectChatsParams) error {
+	_, err := q.db.Exec(ctx, archiveDeletedProjectChats, arg.ProjectID, arg.WorkspaceID)
+	return err
+}
+
 const chatSessionHasPublicUserMessage = `-- name: ChatSessionHasPublicUserMessage :one
 SELECT EXISTS (
     SELECT 1 FROM chat_message
@@ -210,25 +228,6 @@ func (q *Queries) ClearChatSessionAgentStateIfMatches(ctx context.Context, arg C
 		arg.SessionID,
 		arg.RuntimeID,
 	)
-	return err
-}
-
-const clearChatSessionProjectByProject = `-- name: ClearChatSessionProjectByProject :exec
-UPDATE chat_session
-SET project_id = NULL
-WHERE project_id = $1 AND workspace_id = $2
-`
-
-type ClearChatSessionProjectByProjectParams struct {
-	ProjectID   pgtype.UUID `json:"project_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-}
-
-// Project references are intentionally soft (no database FK). Keep chat
-// history while removing the context selection when a project is deleted.
-// Do not touch updated_at: context cleanup is not chat activity.
-func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg ClearChatSessionProjectByProjectParams) error {
-	_, err := q.db.Exec(ctx, clearChatSessionProjectByProject, arg.ProjectID, arg.WorkspaceID)
 	return err
 }
 
@@ -414,7 +413,7 @@ INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id,
 SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type CreateChatSessionParams struct {
@@ -466,6 +465,7 @@ func (q *Queries) CreateChatSession(ctx context.Context, arg CreateChatSessionPa
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -709,7 +709,7 @@ INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id,
 SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), FALSE, $5, TRUE, now(), COALESCE($6::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type CreateProjectMainChatSessionParams struct {
@@ -750,6 +750,7 @@ func (q *Queries) CreateProjectMainChatSession(ctx context.Context, arg CreatePr
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1168,7 +1169,7 @@ func (q *Queries) GetChatSendPosition(ctx context.Context, chatSessionID pgtype.
 }
 
 const getChatSession = `-- name: GetChatSession :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE id = $1
 `
 
@@ -1194,6 +1195,7 @@ func (q *Queries) GetChatSession(ctx context.Context, id pgtype.UUID) (ChatSessi
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1223,7 +1225,7 @@ func (q *Queries) GetChatSessionAgentState(ctx context.Context, arg GetChatSessi
 }
 
 const getChatSessionInWorkspace = `-- name: GetChatSessionInWorkspace :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -1254,6 +1256,7 @@ func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSess
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1456,7 +1459,7 @@ func (q *Queries) GetLatestAssistantChatMessageForSession(ctx context.Context, c
 }
 
 const getOldestActiveChatSessionForCreatorAgent = `-- name: GetOldestActiveChatSessionForCreatorAgent :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
@@ -1499,6 +1502,7 @@ func (q *Queries) GetOldestActiveChatSessionForCreatorAgent(ctx context.Context,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1533,7 +1537,7 @@ func (q *Queries) GetPendingChatTask(ctx context.Context, chatSessionID pgtype.U
 }
 
 const getPublicChatSessionInWorkspace = `-- name: GetPublicChatSessionInWorkspace :one
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main FROM chat_session AS cs
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.project_binding FROM chat_session AS cs
 WHERE cs.id = $1
   AND cs.workspace_id = $2
   AND (
@@ -1579,6 +1583,7 @@ func (q *Queries) GetPublicChatSessionInWorkspace(ctx context.Context, arg GetPu
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1766,7 +1771,7 @@ WHERE session.id = $2
       AND other_message.message_kind != 'channel_command'
       AND other_message.id != $3
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type InitializeChatSessionMediaTitleParams struct {
@@ -1797,6 +1802,7 @@ func (q *Queries) InitializeChatSessionMediaTitle(ctx context.Context, arg Initi
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -1812,7 +1818,7 @@ WHERE session.id = $2
       AND message.role = 'user'
       AND message.message_kind != 'channel_command'
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type InitializeChatSessionTitleParams struct {
@@ -1842,6 +1848,69 @@ func (q *Queries) InitializeChatSessionTitle(ctx context.Context, arg Initialize
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
+	)
+	return i, err
+}
+
+const latestProjectChatCheckpoint = `-- name: LatestProjectChatCheckpoint :one
+SELECT t.id, t.agent_id, t.runtime_id, t.initiator_user_id, t.session_id,
+       t.work_dir, t.status, t.session_rollout_missing, t.channel_context_revision,
+       COALESCE(t.result->>'project_resume_sha256', '')::text AS resume_digest
+FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
+WHERE cs.workspace_id = $1 AND cs.id = $2
+  AND (NOT cs.is_project_main OR t.agent_id = cs.agent_id)
+  -- A first-turn retry can replay its original input only if no thread
+  -- was ever recorded. Any earlier checkpoint must still validate below.
+  AND NOT (cs.is_project_main AND cs.session_id IS NULL AND cs.work_dir IS NULL
+      AND t.status = 'failed' AND t.session_id IS NULL AND t.work_dir IS NULL
+      AND NOT t.session_rollout_missing AND t.result->>'project_resume_sha256' IS NULL
+      AND EXISTS (SELECT 1 FROM agent_task_queue child
+          WHERE child.id = $3 AND child.retry_of_task_id = t.id
+          AND child.chat_session_id = cs.id AND child.agent_id = t.agent_id
+          AND child.runtime_id = t.runtime_id AND child.initiator_user_id = t.initiator_user_id
+          AND child.chat_input_task_id = t.chat_input_task_id))
+  AND t.id <> $3 AND t.status IN ('completed','failed','cancelled')
+  AND NOT (t.status = 'failed' AND t.started_at IS NULL AND t.session_id IS NULL AND t.failure_reason IS NOT DISTINCT FROM 'project_not_delivered')
+ORDER BY t.completed_at DESC NULLS FIRST, t.created_at DESC, t.id DESC
+LIMIT 1
+`
+
+type LatestProjectChatCheckpointParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ChatID      pgtype.UUID `json:"chat_id"`
+	ClaimID     pgtype.UUID `json:"claim_id"`
+}
+
+type LatestProjectChatCheckpointRow struct {
+	ID                     pgtype.UUID `json:"id"`
+	AgentID                pgtype.UUID `json:"agent_id"`
+	RuntimeID              pgtype.UUID `json:"runtime_id"`
+	InitiatorUserID        pgtype.UUID `json:"initiator_user_id"`
+	SessionID              pgtype.Text `json:"session_id"`
+	WorkDir                pgtype.Text `json:"work_dir"`
+	Status                 string      `json:"status"`
+	SessionRolloutMissing  bool        `json:"session_rollout_missing"`
+	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+	ResumeDigest           string      `json:"resume_digest"`
+}
+
+// A missing or failed latest turn must never select an older checkpoint.
+func (q *Queries) LatestProjectChatCheckpoint(ctx context.Context, arg LatestProjectChatCheckpointParams) (LatestProjectChatCheckpointRow, error) {
+	row := q.db.QueryRow(ctx, latestProjectChatCheckpoint, arg.WorkspaceID, arg.ChatID, arg.ClaimID)
+	var i LatestProjectChatCheckpointRow
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.InitiatorUserID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.Status,
+		&i.SessionRolloutMissing,
+		&i.ChannelContextRevision,
+		&i.ResumeDigest,
 	)
 	return i, err
 }
@@ -2019,7 +2088,10 @@ func (q *Queries) ListAgentBuilderSessionsByCreator(ctx context.Context, arg Lis
 }
 
 const listAllChatSessionsByCreator = `-- name: ListAllChatSessionsByCreator :many
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main,
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.project_binding,
+       (cs.status = 'archived' AND cs.project_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM project p WHERE p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+       ))::boolean AS project_deleted,
        CASE WHEN cs.status = 'archived' THEN 0
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
@@ -2074,6 +2146,8 @@ type ListAllChatSessionsByCreatorRow struct {
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt      pgtype.Timestamptz `json:"explicitly_created_at"`
 	IsProjectMain            bool               `json:"is_project_main"`
+	ProjectBinding           []byte             `json:"project_binding"`
+	ProjectDeleted           bool               `json:"project_deleted"`
 	UnreadCount              int32              `json:"unread_count"`
 	LastMessageContent       string             `json:"last_message_content"`
 	LastMessageRole          string             `json:"last_message_role"`
@@ -2117,6 +2191,8 @@ func (q *Queries) ListAllChatSessionsByCreator(ctx context.Context, arg ListAllC
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
 			&i.IsProjectMain,
+			&i.ProjectBinding,
+			&i.ProjectDeleted,
 			&i.UnreadCount,
 			&i.LastMessageContent,
 			&i.LastMessageRole,
@@ -2622,6 +2698,54 @@ func (q *Queries) ListChatMessagesPageForChannelContext(ctx context.Context, arg
 	return items, nil
 }
 
+const listChatOriginIssues = `-- name: ListChatOriginIssues :many
+SELECT i.id, i.title, i.number, i.status, i.project_id
+FROM agent_task_queue t
+JOIN issue i ON i.origin_type = 'agent_create' AND i.origin_id = t.id
+    AND i.creator_type = 'agent' AND i.creator_id = t.agent_id
+WHERE t.chat_session_id = $1 AND i.workspace_id = $2
+ORDER BY i.created_at DESC, i.id
+`
+
+type ListChatOriginIssuesParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+}
+
+type ListChatOriginIssuesRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Title     string      `json:"title"`
+	Number    int32       `json:"number"`
+	Status    string      `json:"status"`
+	ProjectID pgtype.UUID `json:"project_id"`
+}
+
+func (q *Queries) ListChatOriginIssues(ctx context.Context, arg ListChatOriginIssuesParams) ([]ListChatOriginIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listChatOriginIssues, arg.ChatSessionID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatOriginIssuesRow{}
+	for rows.Next() {
+		var i ListChatOriginIssuesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Number,
+			&i.Status,
+			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatSessionCreators = `-- name: ListChatSessionCreators :many
 SELECT id, creator_id FROM chat_session
 WHERE id = ANY($1::uuid[])
@@ -2695,7 +2819,7 @@ func (q *Queries) ListChatSessionGCStatuses(ctx context.Context, arg ListChatSes
 }
 
 const listChatSessionsByAgents = `-- name: ListChatSessionsByAgents :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE agent_id = ANY($1::uuid[])
 ORDER BY id
 `
@@ -2731,6 +2855,7 @@ func (q *Queries) ListChatSessionsByAgents(ctx context.Context, agentIds []pgtyp
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
 			&i.IsProjectMain,
+			&i.ProjectBinding,
 		); err != nil {
 			return nil, err
 		}
@@ -2743,7 +2868,7 @@ func (q *Queries) ListChatSessionsByAgents(ctx context.Context, agentIds []pgtyp
 }
 
 const listChatSessionsByCreator = `-- name: ListChatSessionsByCreator :many
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main,
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.project_binding,
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
@@ -2796,6 +2921,7 @@ type ListChatSessionsByCreatorRow struct {
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt      pgtype.Timestamptz `json:"explicitly_created_at"`
 	IsProjectMain            bool               `json:"is_project_main"`
+	ProjectBinding           []byte             `json:"project_binding"`
 	UnreadCount              int32              `json:"unread_count"`
 	LastMessageContent       string             `json:"last_message_content"`
 	LastMessageRole          string             `json:"last_message_role"`
@@ -2835,6 +2961,7 @@ func (q *Queries) ListChatSessionsByCreator(ctx context.Context, arg ListChatSes
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
 			&i.IsProjectMain,
+			&i.ProjectBinding,
 			&i.UnreadCount,
 			&i.LastMessageContent,
 			&i.LastMessageRole,
@@ -3203,7 +3330,7 @@ func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) 
 }
 
 const lockChatSessionForDraftWrite = `-- name: LockChatSessionForDraftWrite :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE id = $1
 FOR UPDATE
 `
@@ -3250,12 +3377,13 @@ func (q *Queries) LockChatSessionForDraftWrite(ctx context.Context, id pgtype.UU
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
 
 const lockChatSessionForEnqueue = `-- name: LockChatSessionForEnqueue :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding FROM chat_session
 WHERE id = $1
 FOR NO KEY UPDATE
 `
@@ -3318,6 +3446,7 @@ func (q *Queries) LockChatSessionForEnqueue(ctx context.Context, id pgtype.UUID)
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -3529,7 +3658,7 @@ const markChatSessionExplicitlyCreated = `-- name: MarkChatSessionExplicitlyCrea
 UPDATE chat_session
 SET explicitly_created_at = COALESCE(explicitly_created_at, now())
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 func (q *Queries) MarkChatSessionExplicitlyCreated(ctx context.Context, id pgtype.UUID) (ChatSession, error) {
@@ -3554,6 +3683,7 @@ func (q *Queries) MarkChatSessionExplicitlyCreated(ctx context.Context, id pgtyp
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -3567,6 +3697,63 @@ WHERE id = $1
 func (q *Queries) MarkChatSessionRead(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, markChatSessionRead, id)
 	return err
+}
+
+const pinChatProjectBinding = `-- name: PinChatProjectBinding :one
+UPDATE chat_session cs
+SET project_binding = (
+    SELECT CASE WHEN count(*) = 1 THEN (jsonb_agg(jsonb_build_object(
+        'lead_binding', CASE WHEN cs.is_project_main THEN gen_random_uuid() END,
+        'workspace_id', cs.workspace_id, 'chat_id', cs.id, 'creator_id', cs.creator_id,
+        'project_id', cs.project_id, 'runtime_id', rt.id, 'agent_id', cs.agent_id,
+        'resource_id', pr.id, 'daemon_id', rt.daemon_id, 'device_owner_id', rt.owner_id,
+        'local_path', pr.resource_ref->>'local_path',
+        'execution_mode', COALESCE(NULLIF(pr.resource_ref->>'execution_mode',''), 'in_place')
+    ))->0) END
+    FROM agent_runtime rt JOIN project_resource pr ON pr.workspace_id = rt.workspace_id
+    WHERE rt.id = cs.runtime_id AND rt.workspace_id = cs.workspace_id
+      AND rt.runtime_mode = 'local' AND rt.daemon_id <> ''
+      AND pr.project_id = cs.project_id AND pr.resource_type = 'local_directory'
+      AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+      AND btrim(pr.resource_ref->>'local_path') <> ''
+)
+WHERE cs.id = $1 AND cs.workspace_id = $2
+  AND cs.project_id IS NOT NULL AND (cs.project_binding IS NULL OR cs.is_project_main)
+RETURNING cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.project_binding
+`
+
+type PinChatProjectBindingParams struct {
+	SessionID   pgtype.UUID `json:"session_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Record the unique directory on the original runtime. No binding can
+// be inferred for an old session from a later revision of the project.
+func (q *Queries) PinChatProjectBinding(ctx context.Context, arg PinChatProjectBindingParams) (ChatSession, error) {
+	row := q.db.QueryRow(ctx, pinChatProjectBinding, arg.SessionID, arg.WorkspaceID)
+	var i ChatSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.CreatorID,
+		&i.Title,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreadSince,
+		&i.RuntimeID,
+		&i.LastReadAt,
+		&i.IsAgentIntro,
+		&i.PinnedAt,
+		&i.ProjectID,
+		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+		&i.ProjectBinding,
+	)
+	return i, err
 }
 
 const prioritizeQueuedChatTask = `-- name: PrioritizeQueuedChatTask :one
@@ -3962,7 +4149,7 @@ WHERE session.id = $2
       AND message.role = 'user'
       AND message.message_kind != 'channel_command'
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type ReplaceImplicitChatSessionTitleParams struct {
@@ -3996,6 +4183,7 @@ func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg Repla
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4085,8 +4273,10 @@ const setChatSessionArchived = `-- name: SetChatSessionArchived :one
 UPDATE chat_session
 SET status = CASE WHEN $2::bool THEN 'archived' ELSE 'active' END,
     updated_at = now()
-WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+WHERE chat_session.id = $1 AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type SetChatSessionArchivedParams struct {
@@ -4120,6 +4310,7 @@ func (q *Queries) SetChatSessionArchived(ctx context.Context, arg SetChatSession
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4128,7 +4319,7 @@ const setChatSessionPinned = `-- name: SetChatSessionPinned :one
 UPDATE chat_session
 SET pinned_at = CASE WHEN $2::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type SetChatSessionPinnedParams struct {
@@ -4163,6 +4354,7 @@ func (q *Queries) SetChatSessionPinned(ctx context.Context, arg SetChatSessionPi
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4368,7 +4560,7 @@ SET agent_id = $2,
     work_dir = $5,
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type UpdateChatSessionAgentParams struct {
@@ -4407,6 +4599,7 @@ func (q *Queries) UpdateChatSessionAgent(ctx context.Context, arg UpdateChatSess
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4414,8 +4607,10 @@ func (q *Queries) UpdateChatSessionAgent(ctx context.Context, arg UpdateChatSess
 const updateChatSessionProject = `-- name: UpdateChatSessionProject :one
 UPDATE chat_session
 SET project_id = $1
-WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+WHERE chat_session.id = $2 AND chat_session.workspace_id = $3 AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type UpdateChatSessionProjectParams struct {
@@ -4448,6 +4643,7 @@ func (q *Queries) UpdateChatSessionProject(ctx context.Context, arg UpdateChatSe
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4489,8 +4685,10 @@ func (q *Queries) UpdateChatSessionSession(ctx context.Context, arg UpdateChatSe
 
 const updateChatSessionTitle = `-- name: UpdateChatSessionTitle :one
 UPDATE chat_session SET title = $2, updated_at = now()
-WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+WHERE chat_session.id = $1 AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type UpdateChatSessionTitleParams struct {
@@ -4520,6 +4718,7 @@ func (q *Queries) UpdateChatSessionTitle(ctx context.Context, arg UpdateChatSess
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }
@@ -4527,7 +4726,7 @@ func (q *Queries) UpdateChatSessionTitle(ctx context.Context, arg UpdateChatSess
 const updateChatSessionTitleIfCurrent = `-- name: UpdateChatSessionTitleIfCurrent :one
 UPDATE chat_session SET title = $1, updated_at = now()
 WHERE id = $2 AND title = $3
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, project_binding
 `
 
 type UpdateChatSessionTitleIfCurrentParams struct {
@@ -4566,6 +4765,7 @@ func (q *Queries) UpdateChatSessionTitleIfCurrent(ctx context.Context, arg Updat
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
 		&i.IsProjectMain,
+		&i.ProjectBinding,
 	)
 	return i, err
 }

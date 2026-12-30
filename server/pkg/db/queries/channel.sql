@@ -1523,3 +1523,15 @@ SELECT EXISTS (
           AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
       ))
 );
+
+-- name: ResumeWeComPrivateBinding :one
+-- The existing session retains its context generation. Rotate only the
+-- private delivery route after retiring the current binding in the same tx.
+UPDATE channel_chat_session_binding b
+SET retired_at = NULL, history_end_message_id = NULL,
+    route_revision = (SELECT max(old.route_revision) + 1 FROM channel_chat_session_binding old
+      WHERE old.installation_id = b.installation_id AND old.channel_chat_id = b.channel_chat_id)
+WHERE b.chat_session_id = @session_id AND b.installation_id = @installation_id
+  AND b.channel_chat_id = @chat_id AND b.channel_type = 'wecom' AND b.chat_type = 'p2p'
+  AND b.retired_at IS NOT NULL
+RETURNING b.*;

@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "Révoquer les accès futurs",
+    "repeat": "L’accès par tâche ou discussion permet de répéter l’action avant expiration. Le texte ajouté peut varier.",
+    "task": "Autoriser pour cette tâche",
+    "session": "Autoriser pour cette discussion",
+    "once": "Accès unique au fichier",
+    "active": "Accès actif",
+    "revoking": "Arrêt en cours…",
+    "offline": "Appareil hors ligne ou sans réponse",
+    "ended": "Tour terminé",
+    "stopped": "Arrêt confirmé et accès révoqué",
+    "stop": "Révoquer et arrêter le tour",
+    "title": "Accès aux fichiers pour ce tour",
+    "approve": "Approuver",
+    "deny": "Refuser",
+    "revoke": "Retirer avant réception",
+    "error": "Décision non enregistrée. Vérifiez la demande."
+  },
   "page": {
     "title": "Discussion",
     "no_agent_title": "Aucun agent avec qui discuter pour l'instant",
@@ -48,6 +66,9 @@
     "change_project_context": "Changer le contexte de projet",
     "remove_project_context": "Retirer le contexte de projet",
     "no_projects": "Aucun projet pour l'instant",
+    "project_files": {"create": "Créer un chat en lecture seule", "path": "Chemin relatif", "preview": "Aperçu", "ready": "Dossier vérifié", "denied": "Aperçu indisponible", "missing": "Appareil ou dossier indisponible"},
+    "project_denial": {"expired": "Autorisation expirée.", "device": "Appareil d’origine modifié ou indisponible.", "directory": "Dossier lié modifié ou indisponible.", "offline": "Appareil hors ligne."},
+    "project_read_only": "Lecture seule. Demandez à votre administrateur de vérifier les droits d’exécution de la session",
     "project_context_unsupported": "La description du projet ne s'appliquera pas — le daemon de cet agent doit être mis à jour",
     "steer": "Orienter",
     "queue": "En attente",

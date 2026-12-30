@@ -371,6 +371,10 @@ import {
   ChatDraftRestoresResponseSchema,
   ChatWakeupListSchema,
   ChatMessageListSchema,
+  ChatOriginIssuesSchema,
+  ChatPreviewSchema,
+  ChatExecutionAccessSchema,
+  ChatFileApprovalsSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
@@ -2424,8 +2428,10 @@ export class ApiClient {
      * timed-out POST that already committed cannot create a duplicate.
      */
     idempotencyKey?: string,
+    sourceSessionId?: string,
   ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/comments`, {
+    const base = sourceSessionId ? `/api/chat/sessions/${sourceSessionId}/origin-issues` : "/api/issues";
+    return this.fetch(`${base}/${issueId}/comments`, {
       method: "POST",
       // Passed via headers (not extraHeaders): this.fetch overwrites
       // extraHeaders with Content-Type only.
@@ -2497,8 +2503,10 @@ export class ApiClient {
   async answerCommentQuestion(
     commentId: string,
     answers: AgentQuestionAnswerItem[],
+    sourceSessionId?: string,
   ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
-    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
+    const base = sourceSessionId ? `/api/chat/sessions/${sourceSessionId}` : "/api";
+    const raw = await this.fetch<unknown>(`${base}/comments/${commentId}/question-answer`, {
       method: "POST",
       body: JSON.stringify({ answers }),
     });
@@ -5132,6 +5140,44 @@ export class ApiClient {
 
   async unpinChatAgent(agentId: string): Promise<void> {
     await this.fetch(`/api/chat/pinned-agents/${agentId}`, { method: "DELETE" });
+  }
+
+  async chatExecutionAccess(sessionId: string) {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/execution-access`);
+    return parseWithFallback<typeof ChatExecutionAccessSchema._output>(raw, ChatExecutionAccessSchema, { allowed: false }, {
+      endpoint: "GET /api/chat/sessions/:id/execution-access",
+    });
+  }
+
+  async listChatFileApprovals(sessionId: string) {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/file-approvals`);
+    return parseWithFallback<typeof ChatFileApprovalsSchema._output>(raw, ChatFileApprovalsSchema, [], {
+      endpoint: "GET /api/chat/sessions/:id/file-approvals",
+    });
+  }
+
+  async decideChatFileApproval(sessionId: string, code: string, action: "approve" | "deny" | "revoke" | "task" | "session") {
+    await this.fetch<void>(`/api/chat/sessions/${sessionId}/file-approvals`, {
+      method: "POST",
+      body: JSON.stringify({ code, action }),
+    });
+  }
+
+  async previewChatFile(sessionId: string, file: string) {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/file-preview`, {
+      method: "POST",
+      body: JSON.stringify({ file }),
+    });
+    return parseWithFallback<typeof ChatPreviewSchema._output>(raw, ChatPreviewSchema, { status: "denied", text: "" }, {
+      endpoint: "POST /api/chat/sessions/:id/file-preview",
+    });
+  }
+
+  async listChatOriginIssues(sessionId: string) {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/origin-issues`);
+    return parseWithFallback<typeof ChatOriginIssuesSchema._output>(raw, ChatOriginIssuesSchema, [], {
+      endpoint: "GET /api/chat/sessions/:id/origin-issues",
+    });
   }
 
   async listChatMessages(sessionId: string): Promise<ChatMessage[]> {

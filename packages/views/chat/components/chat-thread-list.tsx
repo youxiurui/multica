@@ -267,7 +267,7 @@ export function ChatThreadList({
 
   // Keep the active hover strip reversible. Direct deletion is menu-only.
   const rowActionsFor = (session: ChatSession): RowActionItem[] =>
-    view === "archived"
+    session.project_deleted ? [deleteActionFor(session)] : view === "archived"
       ? [
           {
             key: "unarchive",

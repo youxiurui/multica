@@ -323,6 +323,7 @@ type terminalTaskReport struct {
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
+	projectResumeSHA256   string
 	sessionRolloutMissing bool
 	// retiredSessionID names a session this run was told to resume and then
 	// abandoned as unresumable (GH #6066). The server records it so no later
@@ -561,6 +562,7 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	projectModel           *agent.ProjectModel
 	cfg                    Config
 	client                 *Client
 	repoCache              repoCacheBackend
@@ -981,6 +983,11 @@ type profileLaunchSpec struct {
 
 // New creates a new Daemon instance.
 func New(cfg Config, logger *slog.Logger) *Daemon {
+	return NewWithProjectModel(cfg, logger, nil)
+}
+
+// NewWithProjectModel keeps parent authentication out of persisted config.
+func NewWithProjectModel(cfg Config, logger *slog.Logger, model *agent.ProjectModel) *Daemon {
 	cacheRoot := filepath.Join(cfg.WorkspacesRoot, ".repos")
 	skillCacheRoot := filepath.Join(cfg.WorkspacesRoot, ".skill-cache", "v1")
 	client := NewClient(cfg.ServerBaseURL)
@@ -990,6 +997,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	repoCache := repocache.New(cacheRoot, logger)
 	repoCache.SetPartialClone(cfg.RepoCachePartialClone)
 	d := &Daemon{
+		projectModel:                model,
 		cfg:                         cfg,
 		client:                      client,
 		repoCache:                   repoCache,
@@ -5413,6 +5421,9 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 			go d.handleModelList(ctx, *rt, resp.PendingModelList.ID)
 		}
 	}
+	if resp.ChatPreview != nil && d.findRuntime(runtimeID) != nil {
+		go d.handleChatPreview(ctx, runtimeID, *resp.ChatPreview)
+	}
 	if resp.PendingLocalSkills != nil {
 		if rt := d.findRuntime(runtimeID); rt != nil {
 			go d.handleLocalSkillList(ctx, *rt, resp.PendingLocalSkills.ID)
@@ -6925,6 +6936,10 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// terminal hint for this daemon's own completion report with a redundant
 	// status request.
 	stopWatch()
+	if errors.Is(err, errProjectInterrupted) {
+		terminalSummaryPhase = "cancelled"
+		return
+	}
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -7245,9 +7260,6 @@ func withoutWorktreePreserved(err error) error {
 //  4. The blocking wait is cancelled (daemon shutdown, server-side cancel)
 //     — fail the task with the ctx error.
 func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abort bool) {
-	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
-		return nil, false
-	}
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
 		taskLog.Error("local_directory: resolve resource failed", "error", err)
@@ -7506,6 +7518,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionID:             result.SessionID,
 			workDir:               result.WorkDir,
 			durableWorkDir:        result.DurableWorkDir,
+			projectResumeSHA256:   result.ProjectResumeSHA256,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		})
@@ -7653,7 +7666,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.projectResumeSHA256, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -9447,6 +9460,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("refusing to spawn agent: task has no workspace_id (task_id=%s)", task.ID)
 	}
 
+	if task.ChatSessionID != "" && (task.ProjectID != "" || task.IsProjectMainChat || len(task.ProjectResources) > 0) {
+		return d.runMountedChat(ctx, task, provider, taskLog)
+	}
 	prepareTimeout := d.effectiveTaskPrepareTimeout()
 	prepareCtx, cancelPrepare := context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
 	prepareComplete := false
@@ -13769,4 +13785,8 @@ func defaultArgsForProvider(cfg Config, provider string) []string {
 		return nil
 	}
 	return append([]string(nil), args...)
+}
+
+func (d *Daemon) projectHistory(task Task, root string) *agent.ProjectHistory {
+	return &agent.ProjectHistory{Store: filepath.Join(d.cfg.WorkspacesRoot, ".project-history"), Root: root, Device: d.cfg.DaemonID, Workspace: task.WorkspaceID, User: task.InitiatorID, Runtime: task.RuntimeID, Agent: task.AgentID, Project: task.ProjectID, Chat: task.ChatSessionID, Thread: task.PriorSessionID, Digest: task.ProjectResumeSHA256}
 }

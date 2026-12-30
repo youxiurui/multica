@@ -2183,6 +2183,17 @@ var ErrChatQuickActionsStale = errors.New("chat quick actions: refresh target is
 // quota-spending pass (MUL-5149).
 var ErrChatQuickActionsBusy = errors.New("chat quick actions: session busy")
 
+// Project metadata support alone cannot enforce file, command and MCP isolation.
+// Keep project chats read-only until a verified execution boundary is available.
+var ErrChatIsolationRequired = errors.New("project chat is read-only because execution isolation is unavailable")
+
+func CheckChatExecution(session db.ChatSession) error {
+	if session.ProjectID.Valid || session.IsProjectMain || len(session.ProjectBinding) > 0 {
+		return ErrChatIsolationRequired
+	}
+	return nil
+}
+
 // ErrChatSessionArchived signals that a send or a debounced channel flush lost
 // a race with archiving the session and therefore must not persist a new turn.
 var ErrChatSessionArchived = errors.New("chat task: session archived")
@@ -2409,6 +2420,10 @@ func (s *TaskService) enqueueChatTaskTx(
 		return db.AgentTaskQueue{}, ErrChatSessionArchived
 	}
 
+	if err := s.AuthorizeChatExecution(ctx, qtx, currentSession, initiatorUserID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+
 	agent, err := qtx.GetAgentForClaimUpdate(ctx, chatSession.AgentID)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
@@ -2456,6 +2471,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	}
 	if pendingFresh {
 		forceFreshSession = true
+	}
+	if forceFreshSession && currentSession.ProjectID.Valid {
+		return db.AgentTaskQueue{}, ErrChatCheckpoint
 	}
 
 	mediaPendingUntil, err := qtx.GetChannelMediaPendingUntil(
@@ -2828,6 +2846,10 @@ func (s *TaskService) sendDirectChatMessage(
 				return ErrProjectLeadInactive
 			}
 		}
+		if err := s.AuthorizeChatExecution(ctx, qtx, currentSession, initiatorUserID); err != nil {
+			return err
+		}
+
 		carrier, err := qtx.GetAgentForClaimUpdate(ctx, currentSession.AgentID)
 		if err != nil {
 			return fmt.Errorf("reload chat agent: %w", err)
@@ -3393,7 +3415,7 @@ type CancelTaskOptions struct {
 	FailureReason string
 	CancelledBy   TaskCancellationActor
 	// ClaimGeneration, when set, cancels only if the task is still the
-	// unstarted dispatch generation a claim handler is settling; otherwise the
+	// specified dispatch generation in the expected state; otherwise the
 	// cancel fails with ErrClaimGenerationSuperseded and changes nothing.
 	ClaimGeneration *ClaimGenerationFence
 	// UserInitiated distinguishes the issue UI/API cancel action from automatic
@@ -4603,6 +4625,7 @@ var ErrClaimGenerationSuperseded = errors.New("task claim generation superseded"
 // ClaimGenerationFence identifies one dispatch of a task: dispatched_at changes
 // on every claim and redelivery, so it names the generation a handler holds.
 type ClaimGenerationFence struct {
+	Running      bool
 	RuntimeID    pgtype.UUID
 	DispatchedAt pgtype.Timestamptz
 }
@@ -4611,13 +4634,18 @@ func claimGenerationOf(task db.AgentTaskQueue) *ClaimGenerationFence {
 	return &ClaimGenerationFence{RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt}
 }
 
-// lockClaimGeneration holds the task row FOR SHARE for the rest of the
-// transaction if it is still the fenced, unstarted dispatch generation, so a
-// concurrent redelivery or StartTask waits for this transaction. A nil fence
-// is a no-op.
+// lockClaimGeneration serializes settlement with redelivery and start.
+// Running cancellations use the start lock and also require running status.
 func lockClaimGeneration(ctx context.Context, qtx *db.Queries, taskID pgtype.UUID, fence *ClaimGenerationFence) error {
 	if fence == nil {
 		return nil
+	}
+	if fence.Running {
+		t, err := qtx.LockAgentTaskStartClaim(ctx, db.LockAgentTaskStartClaimParams{ID: taskID, RuntimeID: fence.RuntimeID, DispatchedAt: fence.DispatchedAt})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Status != "running") {
+			return ErrClaimGenerationSuperseded
+		}
+		return err
 	}
 	if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
 		TaskID:       taskID,
@@ -5244,8 +5272,9 @@ func (s *TaskService) maybeLogClaimSlow(agentID pgtype.UUID, outcome string, sta
 // TaskStartCapabilities records the capabilities offered for this exact run.
 // Persist these in the same transaction as running, before cancellation can win.
 type TaskStartCapabilities struct {
-	Supplement     bool
-	ProcessCleanup bool
+	ProjectPermitFingerprint string
+	Supplement               bool
+	ProcessCleanup           bool
 }
 
 // StartTask transitions a dispatched task to running.
@@ -5261,6 +5290,9 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		var err error
 		task, err = q.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{TaskID: taskID, EnableTaskSupplement: offered.Supplement, EnableProcessCleanup: offered.ProcessCleanup})
 		if err != nil {
+			return err
+		}
+		if err = s.VerifyProjectExecution(ctx, q, task, offered.ProjectPermitFingerprint); err != nil {
 			return err
 		}
 		change, err = syncQoderIssue(ctx, q, task, false)
@@ -5293,11 +5325,11 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	}
 	var change *qoderIssueChange
 	replay := task.Status == "running"
+	var offered TaskStartCapabilities
+	if len(capabilities) > 0 {
+		offered = capabilities[0]
+	}
 	if !replay {
-		var offered TaskStartCapabilities
-		if len(capabilities) > 0 {
-			offered = capabilities[0]
-		}
 		task, err = qtx.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{
 			TaskID:               task.ID,
 			EnableTaskSupplement: offered.Supplement,
@@ -5312,6 +5344,9 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err = s.VerifyProjectExecution(ctx, qtx, task, offered.ProjectPermitFingerprint); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit task start: %w", err)
@@ -5990,6 +6025,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// reaches FailTask without going through request decoding.
 	errMsg := util.SanitizeTextForPostgres(report.Error)
 	failureReason := report.FailureReason
+	if fence == nil && failureReason == taskfailure.ReasonProjectNotDelivered.String() {
+		failureReason = taskfailure.ReasonRuntimeAccessDenied.String()
+	}
 
 	// MUL-2946: synthesise a refined reason from the error text whenever the
 	// caller didn't supply one. This is the last write-path guard against

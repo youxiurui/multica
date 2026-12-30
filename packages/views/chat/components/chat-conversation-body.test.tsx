@@ -73,6 +73,8 @@ vi.mock("./runtime-required-banner", () => ({
 vi.mock("./offline-banner", () => ({
   OfflineBanner: () => <div data-testid="banner-offline" />,
 }));
+vi.mock("./chat-file-approvals", () => ({ ChatFileApprovals: () => null }));
+vi.mock("./chat-origin-issues", () => ({ ChatOriginIssues: () => null }));
 vi.mock("../../common/app-requests", () => ({
   ChatAppRequests: ({ sessionId }: { sessionId: string | null }) => (
     <div data-testid="app-requests" data-session-id={sessionId ?? ""} />

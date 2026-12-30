@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "撤銷後續存取",
+    "repeat": "任務或對話授權可在到期前重複相同操作。附加內容可變。",
+    "task": "本任務內允許",
+    "session": "本對話內允許",
+    "once": "僅限此次檔案操作",
+    "active": "授權生效中",
+    "revoking": "正在停止…",
+    "offline": "裝置離線或未回應",
+    "ended": "本輪已結束",
+    "stopped": "已停止並撤銷",
+    "stop": "撤銷並停止本輪",
+    "title": "僅限本輪的檔案權限",
+    "approve": "核准",
+    "deny": "拒絕",
+    "revoke": "領取前撤回",
+    "error": "未儲存操作，請核對目前的請求。"
+  },
   "page": {
     "title": "聊天",
     "no_agent_title": "還沒有可以對話的 AI 代理",
@@ -46,6 +64,9 @@
     "change_project_context": "更改專案上下文",
     "remove_project_context": "移除專案上下文",
     "no_projects": "還沒有專案",
+    "project_files": {"create": "建立唯讀對話", "path": "專案內相對路徑", "preview": "預覽", "ready": "目錄驗證通過", "denied": "未授權或不支援預覽", "missing": "裝置離線或目錄無法使用"},
+    "project_denial": {"expired": "執行許可已過期。", "device": "原裝置已變更或無法使用。", "directory": "綁定目錄已變更或無法使用。", "offline": "原裝置已離線。"},
+    "project_read_only": "目前僅供檢視。請管理員確認以下對話的執行許可",
     "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級",
     "steer": "插話",
     "queue": "排隊",

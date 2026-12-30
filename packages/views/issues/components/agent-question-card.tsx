@@ -75,7 +75,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
  * The body of a question comment: the agent's text, then the card. Replaces
  * the Markdown copy in `content`.
  */
-export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+export function AgentQuestionBody({ issueId, entry, question, sourceSessionId }: { issueId: string; entry: TimelineEntry; question: AgentQuestion; sourceSessionId?: string }) {
   return (
     <>
       {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
@@ -83,17 +83,17 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
         ? <DismissedQuestion question={question} />
         : entry.question_answered_at
           ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
-          : <AgentQuestionCard issueId={issueId} entry={entry} question={question} />}
+          : <AgentQuestionCard sourceSessionId={sourceSessionId} issueId={issueId} entry={entry} question={question} />}
     </>
   );
 }
 
-function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+function AgentQuestionCard({ issueId, entry, question, sourceSessionId }: { issueId: string; entry: TimelineEntry; question: AgentQuestion; sourceSessionId?: string }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const registerCard = useRegisterOpenQuestionCard(entry.id);
   const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
-  const answer = useAnswerCommentQuestion(issueId);
+  const answer = useAnswerCommentQuestion(issueId, sourceSessionId);
   const dismissal = useDismissCommentQuestion(issueId);
   const busy = answer.isPending || dismissal.isPending;
   const [step, setStep] = useState(0);
@@ -145,7 +145,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
     });
   };
 
-  const dismissButton = (
+  const dismissButton = !sourceSessionId && (
     <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
       <Button
         size="icon-xs"

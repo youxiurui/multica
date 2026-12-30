@@ -155,6 +155,7 @@ type codexProcess struct {
 	client            *codexClient
 	stopProcess       context.CancelFunc
 	readerDone        chan struct{}
+	projectDigest     string
 	sessionDir        string
 	taskEnvFile       string
 	attempt           int
@@ -310,6 +311,21 @@ func (p *codexProcess) Close() bool {
 		releaseProcessGroup(p.cmd)
 		p.stopProcess()
 		activeCodexLaunches.Add(-1)
+		if report := p.client.cfg.ProjectProcessReaped; report != nil {
+			report(p.cleanupConfirmed)
+		}
+		if p.client.grants != nil {
+			p.client.grants.finish(p.cleanupConfirmed)
+		}
+		if history := p.client.cfg.ProjectHistory; history != nil && p.cleanupConfirmed && p.client.getThreadID() != "" {
+			home := p.sessionDir
+			if p.client.projectSession != nil {
+				home = p.client.projectSession.home
+			}
+			if home != "" {
+				p.projectDigest, _ = history.capture(home, p.client.getThreadID())
+			}
+		}
 		if p.sessionDir != "" {
 			_ = os.RemoveAll(p.sessionDir)
 		}
@@ -327,6 +343,9 @@ func (b *codexBackend) spawnCodexProcess(
 	threadHandshakeTimeout time.Duration,
 	attempt int,
 ) (*codexProcess, error) {
+	if b.cfg.CodexProjectRoot != "" && (pooled || len(opts.McpConfig) > 0 || len(runtimeCmd.Prefix) > 0) {
+		return nil, fmt.Errorf("project Codex requires an isolated process")
+	}
 	var sessionDir, taskEnvFile string
 	childEnv := b.cfg.Env
 	if pooled {
@@ -376,8 +395,41 @@ func (b *codexBackend) spawnCodexProcess(
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(childEnv)
+	if root := b.cfg.CodexProjectRoot; root != "" {
+		if b.projectSession == nil {
+			stopProcess()
+			return nil, fmt.Errorf("missing isolated project session")
+		}
+		err := b.projectSession.bind(cmd, root)
+		if err == nil {
+			err = b.projectSession.connectModel(processCtx, cmd)
+		}
+		if err == nil {
+			if b.projectSession.mount != nil {
+				err = b.projectSession.mountCommand(cmd)
+			} else {
+				err = isolateProjectProcess(cmd)
+			}
+		}
+		if err != nil {
+			stopProcess()
+			return nil, err
+		}
+	} else {
+		cmd.Env = buildEnv(childEnv)
+	}
 
+	if history := b.cfg.ProjectHistory; history != nil {
+		home := sessionDir
+		if b.projectSession != nil {
+			home = b.projectSession.home
+		}
+		if home == "" || history.Root != opts.Cwd || history.Thread != opts.ResumeSessionID || history.restore(home) != nil {
+			stopProcess()
+			cleanupOnErr()
+			return nil, errHistory
+		}
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		stopProcess()
@@ -403,6 +455,13 @@ func (b *codexBackend) spawnCodexProcess(
 	// the process group configured above already covers that and this is a plain
 	// Start. Ownership that cannot be taken is logged, not fatal; a child that
 	// cannot be resumed is killed and reported here.
+	if b.projectSession != nil {
+		if err := b.projectSession.check(); err != nil {
+			stopProcess()
+			cleanupOnErr()
+			return nil, err
+		}
+	}
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		stopProcess()
 		cleanupOnErr()
@@ -435,6 +494,7 @@ func (b *codexBackend) spawnCodexProcess(
 	)
 
 	c := &codexClient{
+		projectSession:         b.projectSession,
 		cfg:                    b.cfg,
 		stdin:                  stdin,
 		pending:                make(map[int]*pendingRPC),

@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "撤销后续访问",
+    "repeat": "任务或会话授权可在到期前重复同一操作。追加内容可变。",
+    "task": "本任务内允许",
+    "session": "本会话内允许",
+    "once": "仅此次文件操作",
+    "active": "授权生效中",
+    "revoking": "正在停止...",
+    "offline": "设备离线或未响应",
+    "ended": "轮次已结束",
+    "stopped": "已停止并撤销",
+    "stop": "撤销并停止本轮",
+    "title": "仅限本轮的文件权限",
+    "approve": "批准",
+    "deny": "拒绝",
+    "revoke": "领取前撤回",
+    "error": "未保存操作，请核对当前请求。"
+  },
   "page": {
     "title": "聊天",
     "no_agent_title": "还没有可以对话的智能体",
@@ -46,6 +64,9 @@
     "change_project_context": "更改项目上下文",
     "remove_project_context": "移除项目上下文",
     "no_projects": "还没有项目",
+    "project_files": {"create": "创建只读会话", "path": "项目内相对路径", "preview": "预览", "ready": "目录验证通过", "denied": "未授权或不支持预览", "missing": "设备离线或目录不可用"},
+    "project_denial": {"expired": "执行许可已过期。", "device": "原设备已变更或不可用。", "directory": "绑定目录已变更或不可用。", "offline": "原设备离线。"},
+    "project_read_only": "当前仅可查看。请管理员核对以下会话的执行许可",
     "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级",
     "steer": "插话",
     "queue": "排队",

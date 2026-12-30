@@ -35,6 +35,9 @@ func TestCodexInteraction(t *testing.T) {
 	if run(cmd, raw, "") != `{"decision":"accept"}` || run(cmd, "{}", "") != `{"decision":"decline"}` {
 		t.Fatal("invalid grant")
 	}
+	if run(cmd, `{"command":"example","additionalPermissions":{"fileSystem":{"write":["/outside"]}}}`, "") != `{"decision":"decline"}` {
+		t.Fatal("command approval must not grant bundled permissions")
+	}
 	files := fileTargets([]any{map[string]any{"path": "data.txt", "kind": map[string]any{"type": "delete"}, "diff": "private"}})
 	if run("item/fileChange/requestApproval", "{}", files) != `{"decision":"accept"}` || strings.Contains(got.Detail, "private") || !strings.Contains(got.Detail, "delete") {
 		t.Fatal("unsafe file prompt")
@@ -50,5 +53,26 @@ func TestCodexInteraction(t *testing.T) {
 	got = protocol.TaskInteraction{}
 	if run(question, `{"questions":[{"id":"q","question":"Secret","isSecret":true}]}`, "") != `{"answers":{}}` || got.Kind != "" {
 		t.Fatal("secret forwarded")
+	}
+}
+
+func TestCodexPermissionBatches(t *testing.T) {
+	c := &codexClient{}
+	dir := t.TempDir()
+	requests := 0
+	c.cfg.CodexInteraction = func(in protocol.TaskInteraction) protocol.TaskDecision {
+		requests++
+		if strings.Contains(in.Detail, `"read"`) {
+			if strings.Contains(in.Detail, `"write"`) {
+				t.Fatal("read and write combined")
+			}
+			return protocol.TaskDecision{Decision: "approve"}
+		}
+		return protocol.TaskDecision{Decision: "deny"}
+	}
+	raw, _ := json.Marshal(map[string]any{"permissions": map[string]any{"network": map[string]bool{"enabled": true}, "fileSystem": map[string][]string{"read": {dir}, "write": {dir}}}})
+	result, _ := json.Marshal(c.interactionResult("item/permissions/requestApproval", raw, ""))
+	if requests != 3 || !strings.Contains(string(result), `"read"`) || strings.Contains(string(result), `"write"`) || strings.Contains(string(result), `"network"`) {
+		t.Fatal(string(result), requests)
 	}
 }

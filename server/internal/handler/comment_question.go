@@ -116,6 +116,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if !h.requireChatOriginIssue(w, r, userID, workspaceID, issue) {
+		return
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType != "member" {
 		writeError(w, http.StatusForbidden, "only a member can answer a question")

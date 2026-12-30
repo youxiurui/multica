@@ -13,7 +13,13 @@ Chat is a one-to-one conversation between you and an [agent](/agents), off the [
 
 A chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
 
-A chat can also carry background. Click **+** at the bottom left of the input and choose **Project context** to attach a [project](/projects) to the conversation; when the agent runs, it receives that project's description, repositories, and other resources.
+Create a read-only chat first. Give the session ID to your administrator to verify device isolation and authorize execution. Changing or removing the [project](/projects) starts a fresh draft and preserves the original conversation.
+
+Deleting a project permanently archives its chats. You can read their history but cannot restore them.
+
+When an agent creates an issue from this chat, you can answer its question cards here or on the issue. The first valid answer counts. Use the comment box under the issue number for follow-ups. An ordinary chat message grants no approval.
+
+The device owner can preview a relative text file in a newly bound chat. Configure the Linux daemon with `MULTICA_CHAT_PREVIEW_ROOTS`, a JSON map of project UUIDs to absolute directories. The configured directory must match the binding. Leave the file field empty to check the directory. Preview the same file again to compare with the last preview. Hidden paths, links and files over 64 KiB are excluded.
 
 ## Start a conversation
 
@@ -154,6 +160,8 @@ To delete one chat without archiving it first, right-click it in the list or ope
 <Callout type="warning">
 Deleting a conversation cannot be undone and stops any runs in it that haven't finished. Archive instead when you just don't need it for now.
 </Callout>
+
+File access defaults to one operation. If available, you can allow repeated reads or appends on the same file for the task or chat. Appended text may vary. Access expires five minutes after the request or on server restart. Revoking blocks future uses.
 
 ## Next steps
 

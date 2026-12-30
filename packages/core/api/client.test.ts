@@ -1960,6 +1960,18 @@ describe("ApiClient", () => {
     });
   });
 
+  it("rejects malformed origin issues and scopes chat answers to their source", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: "invalid" }])))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "conflict" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.listChatOriginIssues("source")).resolves.toEqual([]);
+    await expect(client.answerCommentQuestion("question", [], "source")).rejects.toThrow();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://api.example.test/api/chat/sessions/source/comments/question/question-answer");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   describe("listChatMessagesPage deployment-order fallback", () => {
     const jsonResponse = (body: unknown, status: number, statusText = "") =>
       new Response(JSON.stringify(body), {
@@ -3932,4 +3944,32 @@ describe("GitHub star daemon relay client validation", () => {
       status: "unavailable",
     });
   });
+});
+
+it("hides malformed or wider file grants and sends only the explicit decision", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([{ scope: "session" }]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new ApiClient("https://api.example.test");
+  expect(await client.listChatFileApprovals("chat")).toEqual([]);
+  await client.decideChatFileApproval("chat", "1234abcd", "deny");
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1]?.body)).toEqual({ code: "1234abcd", action: "deny" });
+});
+
+it("requires explicit permission for project execution", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ allowed: "yes" }))
+    .mockResolvedValueOnce(Response.json({ allowed: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new ApiClient("https://api.example.test");
+  expect(await client.chatExecutionAccess("chat")).toEqual({ allowed: false });
+  expect(await client.chatExecutionAccess("chat")).toEqual({ allowed: true });
+});
+
+it("keeps project access closed for expired and unfamiliar denial reasons", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ allowed: false, reason: "expired" }))
+    .mockResolvedValueOnce(Response.json({ allowed: false, reason: "unknown" })));
+  const client = new ApiClient("https://api.example.test");
+  expect(await client.chatExecutionAccess("chat")).toEqual({ allowed: false, reason: "expired" });
+  expect(await client.chatExecutionAccess("chat")).toEqual({ allowed: false });
 });

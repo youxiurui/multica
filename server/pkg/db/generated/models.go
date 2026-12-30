@@ -695,6 +695,7 @@ type ChatSession struct {
 	ProjectID           pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
 	IsProjectMain       bool               `json:"is_project_main"`
+	ProjectBinding      []byte             `json:"project_binding"`
 }
 
 type ChatSessionAgentState struct {

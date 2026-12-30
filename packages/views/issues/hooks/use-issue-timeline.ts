@@ -133,7 +133,7 @@ function appendTimelineEntry(
   }
 }
 
-export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
+export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string, sourceSessionId?: string) {
   const { t } = useT("issues");
   const qc = useQueryClient();
 
@@ -165,7 +165,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   // stable. Pull just those so the useCallback identities downstream don't
   // flip on every parent re-render — listing the whole mutation object would
   // defeat React.memo on CommentCard.
-  const { mutateAsync: createComment } = useCreateComment(issueId);
+  const { mutateAsync: createComment } = useCreateComment(issueId, sourceSessionId);
   const { mutateAsync: updateComment } = useUpdateComment(issueId);
   const { mutateAsync: deleteCommentAsync } = useDeleteComment(issueId);
   const { mutateAsync: resolveCommentAsync } = useResolveComment(issueId);

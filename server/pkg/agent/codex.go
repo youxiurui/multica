@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -387,7 +388,8 @@ func (o *codexFirstItemWaitObservation) snapshot() (time.Duration, string, strin
 // codexBackend implements Backend by spawning `codex app-server --listen stdio://`
 // and communicating via JSON-RPC 2.0 over stdin/stdout.
 type codexBackend struct {
-	cfg Config
+	projectSession *codexProjectSession
+	cfg            Config
 	// The backend spans retries of one task. The pooled process spans tasks.
 	sentNotices sync.Map // fixed diagnostic text -> struct{}
 }
@@ -966,6 +968,9 @@ func isCodexBareTomlKey(s string) bool {
 }
 
 func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
+	if b.cfg.CodexProjectRoot != "" {
+		return b.executeProject(ctx, prompt, opts)
+	}
 	firstSession, err := b.executeOnce(ctx, prompt, opts, 1)
 	if err != nil {
 		return nil, err
@@ -1059,7 +1064,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			case result.codexStartupRefreshRetrySafe:
 				retryReason = "model_catalog_refresh"
 			}
-			if retryReason == "" || attempt == 2 {
+			if b.cfg.CodexProjectRoot != "" || retryReason == "" || attempt == 2 {
 				flushHeldPins()
 				resCh <- result
 				return
@@ -1305,6 +1310,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		}
 	}
 
+	if b.cfg.CodexInteraction != nil && !pooled {
+		c.grants = &codexGrants{done: make(chan struct{}), cancel: cancel, exchange: b.cfg.CodexInteraction, current: func(thread, turn string) bool {
+			return thread != "" && turn != "" && c.getThreadID() == thread && c.activeTurnID() == turn
+		}}
+	}
 	c.attachTurnHooks(codexTurnHooks{
 		sleep:                    sleep,
 		cfg:                      b.cfg,
@@ -1953,6 +1963,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			Status:                       finalStatus,
 			Output:                       finalOutput,
 			Error:                        finalError,
+			ProjectResumeSHA256:          proc.projectDigest,
 			SessionID:                    threadID,
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
@@ -2059,6 +2070,14 @@ func codexThreadConfig() map[string]any {
 // turn/start calls must reference, and resumed indicates whether the prior
 // thread was picked up (only useful for logging).
 func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions, logger *slog.Logger) (string, bool, error) {
+	if root := c.cfg.CodexProjectRoot; root != "" && (opts.Cwd != root || !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(root) == root || c.cfg.CodexInteraction == nil || c.cfg.WarmPool != nil) {
+		return "", false, fmt.Errorf("invalid Codex project context")
+	}
+	if c.cfg.CodexProjectRoot != "" && runtime.GOOS == "linux" {
+		if err := validateProjectLayers(opts.Cwd); err != nil {
+			return "", false, err
+		}
+	}
 	if priorThreadID := opts.ResumeSessionID; priorThreadID != "" {
 		// thread/resume reuses the thread's persisted model and reasoning
 		// effort; only override fields the daemon actually cares about.
@@ -2096,6 +2115,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		resumeResult, err := c.request(ctx, "thread/resume", resumeParams)
 		if err == nil {
 			if threadID := extractThreadID(resumeResult); threadID != "" {
+				if c.cfg.CodexProjectRoot != "" && threadID != priorThreadID {
+					return "", false, fmt.Errorf("Codex project thread changed")
+				}
 				logger.Info("codex lifecycle",
 					"phase", "thread_resume_response",
 					"task_id", c.cfg.TaskID,
@@ -2109,9 +2131,12 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 				)
 				return threadID, true, nil
 			}
+			if c.cfg.CodexProjectRoot != "" {
+				return "", false, fmt.Errorf("missing resumed project thread")
+			}
 			logger.Warn("codex thread/resume returned no thread ID; falling back to thread/start", "prior_thread_id", priorThreadID)
 		} else {
-			if isCodexTransportError(err) {
+			if c.cfg.CodexProjectRoot != "" || isCodexTransportError(err) {
 				logger.Warn("codex thread/resume failed due to transport error; not falling back to thread/start", "prior_thread_id", priorThreadID, "error", err)
 				return "", false, fmt.Errorf("codex thread/resume failed: %w", err)
 			}
@@ -2141,6 +2166,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		"persistExtendedHistory": true,
 	}
 	c.configureInteraction(startParams)
+	if c.cfg.ProjectFile != nil && c.projectSession != nil {
+		startParams["dynamicTools"] = projectFileTools()
+	}
 	applyCodexReasoningEffort(startParams, opts.ThinkingLevel)
 	applyCodexServiceTier(startParams, opts.ServiceTier)
 	c.threadSetupMethod = "thread/start"
@@ -2628,6 +2656,8 @@ func describeCodexSemanticActivity(msg Message) string {
 // ── codexClient: JSON-RPC 2.0 transport ──
 
 type codexClient struct {
+	grants         *codexGrants
+	projectSession *codexProjectSession
 	// Accessed only by the serialized notification/request reader.
 	interactionFiles map[string]string
 	// Queue browser approvals separately so a burst can share the first
@@ -2986,6 +3016,11 @@ func interruptCodexTurn(c *codexClient, threadID string, turnDone <-chan bool, c
 }
 
 func (c *codexClient) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if c.projectSession != nil && (method == "thread/start" || method == "thread/resume" || method == "turn/start") {
+		if err := c.projectSession.check(); err != nil {
+			return nil, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -3249,7 +3284,7 @@ func (c *codexClient) handleServerRequest(raw map[string]json.RawMessage) {
 	_ = json.Unmarshal(raw["method"], &method)
 	c.reportServerRequestToolActivity(method, raw["params"])
 
-	if c.cfg.CodexInteraction != nil && c.handleInteraction(method, id, raw["params"]) {
+	if (c.cfg.CodexInteraction != nil || c.cfg.CodexProjectRoot != "") && c.handleInteraction(method, id, raw["params"]) {
 		return
 	}
 	// Preserve unattended mode for tasks without an interactive channel.

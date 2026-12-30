@@ -147,7 +147,7 @@ export function ChatSessionHeader({
         </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
-      {isArchived ? (
+      {session.project_deleted ? null : isArchived ? (
         <DropdownMenuItem onClick={doUnarchive}>
           <ArchiveRestore className="h-4 w-4" />
           {t(($) => $.header.unarchive)}

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import { ArrowUp, ListEnd, Scan, TriangleAlert, X } from "@multica/ui/icons";
+import { ArrowUp, ListEnd, Scan, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   ContextMenu,
@@ -1106,7 +1106,7 @@ export function ChatInput({
   // continues: changing session metadata does not cancel or move that task.
   const projectSelectionEnabled =
     !!onProjectChange &&
-    !disabled &&
+    (!disabled || !!projectId) &&
     !noAgent &&
     !submitting &&
     !isProjectUpdating;
@@ -1361,15 +1361,9 @@ export function ChatInput({
                 }
               />
             </div>
-            {projectContextUnsupported && (
-              <span className="inline-flex min-w-0 items-center gap-1 text-caption text-warning">
-                <TriangleAlert className="size-3 shrink-0" />
-                {t(($) => $.input.project_context_unsupported)}
-              </span>
-            )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
+        <div ref={editorAreaRef} inert={Boolean(projectId && disabled)} className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.

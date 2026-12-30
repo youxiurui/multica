@@ -918,6 +918,7 @@ func TestProjectCheckin_ConcurrentWithSendDirectChatMessageNoDeadlock(t *testing
 		    checkin_enabled = true,
 		    checkin_interval_seconds = 3600
 		WHERE id = $1`, projectID, agentID, sessionID)
+	fx.PermitLead(t, sessionID)
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
 		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)

@@ -450,18 +450,15 @@ func TestChatSubmissionPreservesProjectContextContract(t *testing.T) {
 	cleanupSubmissionSession(t, token, testWorkspaceID, sessionID)
 	path := "/api/chat/sessions/" + sessionID + "/messages"
 	body := map[string]any{"content": "project conversation", "submission_id": uuid.NewString()}
-	accepted := submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, body, http.StatusCreated)
+	// An unbound project cannot fall back to the agent's default directory.
+	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, body, http.StatusConflict)
 	fx.Exec(t, `UPDATE project SET visibility='private' WHERE id=$1`, project)
 	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", "/api/chat/sessions", map[string]any{"agent_id": agent, "project_id": project}, http.StatusNotFound)
 	submissionStatus(t, testServer.URL, token, testWorkspaceID, "PATCH", "/api/chat/sessions/"+sessionID, map[string]any{"project_id": project}, http.StatusNotFound)
-	// The existing send path retains the selected project until claim time.
-	// Both legacy and keyed sends keep that behavior after visibility changes.
-	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, map[string]any{"content": "legacy after visibility change"}, http.StatusCreated)
-	if replay := submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, body, http.StatusCreated); !reflect.DeepEqual(accepted, replay) {
-		t.Fatalf("project visibility changed historical acceptance=%v", replay)
+	for _, request := range []map[string]any{body, {"content": "legacy after visibility change"}} {
+		submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, request, http.StatusNotFound)
 	}
-	body["submission_id"] = uuid.NewString()
-	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, body, http.StatusCreated)
+	submissionCounts(t, sessionID, 0, 0, 0)
 	var stored string
 	fx.QueryRow(t, `SELECT project_id::text FROM chat_session WHERE id=$1`, sessionID).Scan(&stored)
 	if stored != project {

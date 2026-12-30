@@ -12,6 +12,8 @@ export CHECK_TEST_DIR="$TEST_DIR"
 
 cat >"$TEST_DIR/.env" <<'ENV'
 PORT=18080
+DO_NOT_TRACK=0
+NEXT_TELEMETRY_DISABLED=0
 FRONTEND_PORT=13000
 ENV
 
@@ -37,6 +39,7 @@ printf 'exit 0\n' >"$TEST_DIR/scripts/test-go.test.sh"
 printf 'exit 0\n' >"$TEST_DIR/scripts/test-go.sh"
 cat >"$TEST_DIR/bin/pnpm" <<'FAKE'
 #!/usr/bin/env bash
+[[ $DO_NOT_TRACK == 1 && $NEXT_TELEMETRY_DISABLED == 1 ]] || exit 1
 printf '%s\n' "$*" >>"$CHECK_TEST_DIR/pnpm-calls"
 if [ "$*" = "${FAIL_PHASE:-}" ]; then
   exit 23
@@ -44,10 +47,12 @@ fi
 FAKE
 cat >"$TEST_DIR/bin/go" <<'FAKE'
 #!/usr/bin/env bash
+[[ $DO_NOT_TRACK == 1 && $NEXT_TELEMETRY_DISABLED == 1 ]] || exit 1
 exit 0
 FAKE
 cat >"$TEST_DIR/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
+[[ $DO_NOT_TRACK == 1 && $NEXT_TELEMETRY_DISABLED == 1 ]] || exit 1
 case "$*" in
   *18080*) service=backend ;;
   *13000*) service=frontend ;;

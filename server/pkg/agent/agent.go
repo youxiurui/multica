@@ -366,12 +366,13 @@ const CostUSDTicksPerUSD = 10_000_000_000
 
 // Result is the final outcome after an agent session completes.
 type Result struct {
-	Status     string // "completed", "failed", "aborted", "timeout", "cancelled"
-	Output     string // final user-facing output selected by the backend
-	Error      string // error message if failed
-	DurationMs int64
-	SessionID  string
-	Usage      map[string]TokenUsage // keyed by model name
+	ProjectResumeSHA256 string
+	Status              string // "completed", "failed", "aborted", "timeout", "cancelled"
+	Output              string // final user-facing output selected by the backend
+	Error               string // error message if failed
+	DurationMs          int64
+	SessionID           string
+	Usage               map[string]TokenUsage // keyed by model name
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
@@ -441,8 +442,14 @@ type Result struct {
 
 // Config configures a Backend instance.
 type Config struct {
+	// CodexProjectRoot selects a project-only native policy. It never enables execution.
+	CodexProjectRoot     string
+	ProjectMountIdentity string
+	ProjectHistory       *ProjectHistory
+	ProjectProcessReaped func(bool)
 	// CodexInteraction is task-scoped and must never be reused by a pooled process.
 	CodexInteraction func(protocol.TaskInteraction) protocol.TaskDecision
+	ProjectFile      func(ProjectFileRequest, func() bool) (string, error)
 	ExecutablePath   string            // path to CLI binary (claude, codebuddy, codex, copilot, opencode, codearts, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, mcode, muse, dim, zeroclaw)
 	CLIVersion       string            // detected version paired with ExecutablePath; vendor-specific usage semantics also require BuiltinRuntime
 	Env              map[string]string // extra environment variables

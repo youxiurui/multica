@@ -880,3 +880,15 @@ WITH candidates AS (
 )
 UPDATE inbox_item AS item SET returned_at = item.snoozed_until
 WHERE item.id = ANY (ARRAY(SELECT candidates.id FROM candidates));
+
+-- name: ListWeComQuestionTargets :many
+-- Include closed rows when detecting ambiguous short codes. Never redirect
+-- an old answer to the newest open question.
+SELECT c.id, c.question, c.question_answered_at, c.deleted_at, i.archived
+FROM inbox_item i
+JOIN comment c ON c.workspace_id = i.workspace_id AND c.issue_id = i.issue_id
+   AND c.id::text = i.details->>'comment_id'
+WHERE i.workspace_id = @workspace_id AND i.recipient_type = 'member'
+  AND i.recipient_id = @recipient_id AND i.type = 'agent_question'
+  AND right(i.id::text, 12) = @suffix::text
+LIMIT 2;

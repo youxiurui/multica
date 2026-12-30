@@ -94,6 +94,7 @@ export interface ChatChannelSource {
 }
 
 export interface ChatSession {
+  project_deleted?: boolean;
   id: string;
   workspace_id: string;
   agent_id: string;

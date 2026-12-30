@@ -13,7 +13,13 @@ Une discussion est une conversation en tête-à-tête entre vous et un [agent](/
 
 Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre tableau, ne reçoit pas automatiquement la description et les commentaires d'une tâche, et ne transforme pas la conversation en tâches de lui-même. Il peut toujours utiliser le CLI Multica pour consulter les espaces de travail, projets, tâches et skills dans la limite de ses autorisations, et quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail, par exemple pour créer une tâche.
 
-Une discussion peut aussi porter un contexte. Cliquez sur **+** en bas à gauche de la zone de saisie et choisissez **Contexte de projet** pour rattacher un [projet](/projects) à la conversation ; lorsque l'agent s'exécute, il reçoit la description, les dépôts et les autres ressources de ce projet.
+Créez une discussion en lecture seule. Transmettez son identifiant à votre administrateur pour vérifier l’isolation de l’appareil et autoriser l’exécution. Changer ou retirer le [projet](/projects) ouvre un nouveau brouillon et conserve la discussion initiale.
+
+La suppression du projet archive définitivement ses discussions. Leur historique reste consultable.
+
+Lorsqu’un agent crée un ticket depuis cette discussion, répondez aux questions ici ou sur le ticket. La première réponse valide compte. Utilisez les commentaires du ticket pour les précisions. Un message ordinaire ne vaut pas approbation.
+
+Sur Linux, le propriétaire configure `MULTICA_CHAT_PREVIEW_ROOTS` avec un objet JSON reliant chaque UUID de projet à son dossier absolu. Prévisualisez un texte de 64 Kio maximum par chemin relatif, puis recommencez pour comparer.
 
 ## Démarrer une conversation
 
@@ -154,6 +160,8 @@ Pour supprimer une discussion sans l’archiver au préalable, faites un clic dr
 <Callout type="warning">
 La suppression d'une conversation est irréversible et arrête toutes les exécutions qu'elle contient et qui ne sont pas terminées. Archivez-la plutôt si vous n'en avez simplement plus besoin pour le moment.
 </Callout>
+
+Par défaut, une autorisation ne vaut que pour une opération. Si l’option existe, vous pouvez autoriser des lectures ou ajouts répétés au même fichier pour la tâche ou la discussion. Le texte ajouté peut varier. L’accès expire cinq minutes après la demande ou au redémarrage du serveur. La révocation bloque les utilisations futures.
 
 ## Étapes suivantes
 

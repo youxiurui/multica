@@ -27,6 +27,7 @@ import (
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -1033,6 +1034,7 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 }
 
 func runDaemonForeground(cmd *cobra.Command) (retErr error) {
+	model, modelErr := agent.TakeProjectResponsesProxy()
 	consoleUnshared := util.EnsureHiddenConsole()
 	toTerminal, toFile := daemonForegroundLogSinks(logger_pkg.StderrIsTerminal(), consoleUnshared)
 
@@ -1273,7 +1275,11 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	ctx, stop := notifyShutdownContext(context.Background())
 	defer stop()
 
-	d := daemon.New(cfg, logger)
+	if modelErr != nil {
+		logger.Warn("invalid project Responses proxy configuration, mounted project execution disabled")
+		model = &agent.ProjectModel{}
+	}
+	d := daemon.NewWithProjectModel(cfg, logger, model)
 	d.EnableManualRestart(func(ctx context.Context, owner string) error {
 		return checkRestartLogin(ctx, cmd, profile, cfg.ServerBaseURL, owner)
 	}, previous)

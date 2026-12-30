@@ -176,14 +176,14 @@ describe("planProjectContextChange", () => {
     ).toEqual({ kind: "awaitSession" });
   });
 
-  it("detaches in place when the current session's project is removed", () => {
+  it("starts a fresh chat when the current session's project is removed", () => {
     expect(
       planProjectContextChange({
         targetProjectId: null,
         activeSessionId: "sB",
         currentSession: sessionB,
       }),
-    ).toEqual({ kind: "detachCurrent", sessionId: "sB" });
+    ).toEqual({ kind: "startFreshChat", agentId: "agent-b", projectId: null });
   });
 
   it("starts a fresh chat pinned to the open session's agent, ignoring a stale selectedAgentId", () => {

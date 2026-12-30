@@ -12,6 +12,9 @@ import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/im
 import { ChatAppRequests } from "../../common/app-requests";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
+import { ProjectPreview, type ProjectAccessDenied } from "./project-preview";
+import { ChatOriginIssues } from "./chat-origin-issues";
+import { ChatFileApprovals } from "./chat-file-approvals";
 import { ChatInput } from "./chat-input";
 import {
   ChatMessageList,
@@ -107,6 +110,8 @@ export interface ChatConversationBodyProps {
   inputContextItems?: MentionItem[];
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
+  projectAccessDenied?: ProjectAccessDenied;
+  createProjectChat?: () => Promise<void>;
   inputProjectId?: string | null;
   onInputProjectChange?: (projectId: string | null) => void;
   inputProjectContextUnsupported?: boolean;
@@ -144,6 +149,8 @@ export function ChatConversationBody({
   inputPageContext,
   inputProjects,
   inputProjectId,
+  projectAccessDenied,
+  createProjectChat,
   onInputProjectChange,
   inputProjectContextUnsupported,
   inputIsProjectUpdating,
@@ -157,7 +164,7 @@ export function ChatConversationBody({
     pendingTaskLoading,
     pendingTaskId,
     availability,
-    statusBannerKind,
+    statusBannerKind: rawBanner,
     messages = EMPTY_MESSAGES,
     visibleMessages = EMPTY_MESSAGES,
     optimisticMessages = EMPTY_MESSAGES,
@@ -312,6 +319,7 @@ export function ChatConversationBody({
     ],
   );
 
+  const statusBannerKind = inputProjectId && rawBanner === "offline" ? null : rawBanner;
   const statusBanner = (
     <ChatStatusBanner
       kind={statusBannerKind}
@@ -415,6 +423,11 @@ export function ChatConversationBody({
           {statusBanner}
         </CollapsibleSlot>
 
+        {inputProjectId && createProjectChat && (
+          <ProjectPreview key={`preview:${sessionId ?? inputProjectId}`} sessionId={sessionId} offline={rawBanner === "offline"} accessDenied={projectAccessDenied} create={createProjectChat} />
+        )}
+        {sessionId && <ChatFileApprovals key={`files:${sessionId}`} sessionId={sessionId} />}
+        {sessionId && <ChatOriginIssues key={`issues:${sessionId}`} sessionId={sessionId} />}
         <ChatAppRequests sessionId={sessionId} />
 
         {beforeQueueSlot}

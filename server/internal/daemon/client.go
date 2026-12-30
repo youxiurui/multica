@@ -554,6 +554,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			return fmt.Errorf("%w: task start exceeds %d bytes", errInvalidResponseBody, maxStartTaskResponseBytes)
 		}
 		var response struct {
+			ProjectPermitFingerprint string `json:"project_permit_fingerprint"`
 			SupplementCapability     string `json:"supplement_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
 		}
@@ -563,6 +564,9 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			if err := json.Unmarshal(data, &response); err != nil {
 				return fmt.Errorf("%w: task start: %w", errInvalidResponseBody, err)
 			}
+		}
+		if response.ProjectPermitFingerprint != task.ProjectPermitFingerprint {
+			return fmt.Errorf("%w: project authorization not confirmed", errInvalidResponseBody)
 		}
 		negotiated = response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
@@ -584,7 +588,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	err := c.postJSONWithRetry(ctx, path, map[string]any{
 		"runtime_id":    task.RuntimeID,
 		"capabilities":  capabilities,
-		"dispatched_at": task.DispatchedAt,
+		"dispatched_at": task.DispatchedAt, "project_permit_fingerprint": task.ProjectPermitFingerprint,
 	}, decodeResponse, startTaskRetrySchedule)
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusConflict {
@@ -746,11 +750,14 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
+	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, "", defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir, digest string, schedule []time.Duration) error {
 	body := map[string]any{"output": output}
+	if digest != "" {
+		body["project_resume_sha256"] = digest
+	}
 	if branchName != "" {
 		body["branch_name"] = branchName
 	}

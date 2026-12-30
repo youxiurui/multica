@@ -44,6 +44,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
+	"origin-issues/{id}":               func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
@@ -169,6 +170,8 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"POST /api/chat/sessions/{sessionId}/origin-issues/{id}/comments":          {params: map[string]privateRouteResolver{"sessions/{sessionId}": originSession}, body: func(*privateRouteFixture, string) string { return `{"content":"probe"}` }},
+	"POST /api/chat/sessions/{sessionId}/comments/{commentId}/question-answer": {params: map[string]privateRouteResolver{"sessions/{sessionId}": originSession}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
@@ -710,4 +713,13 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 	if outsiderResp != missingResp {
 		t.Fatalf("flag-disabled outsider response %s != missing response %s", outsiderResp, missingResp)
 	}
+}
+
+func originSession(f *privateRouteFixture, caller string) string {
+	return f.once("origin-"+caller, func() string {
+		session := f.fx.ChatSession(f.t, f.shared.agentID, dbfx.Cols{"creator_id": caller})
+		task := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{"chat_session_id": session, "runtime_id": f.shared.runtimeID, "status": "completed", "originator_user_id": caller, "accountable_user_id": caller})
+		f.fx.Exec(f.t, `UPDATE issue SET origin_type='agent_create',origin_id=$1,creator_type='agent',creator_id=$2 WHERE id=$3`, task, f.shared.agentID, f.issue())
+		return session
+	})
 }

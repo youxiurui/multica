@@ -340,6 +340,7 @@ func TestDirectoryFastPathsRetainExecutionSlot(t *testing.T) {
 			task := Task{ID: "task", ProjectResources: []ProjectResourceData{{ID: "resource", ResourceType: localDirectoryResourceType, ResourceRef: raw}}}
 			if mode == "chat" {
 				task.ChatSessionID = "chat"
+				task.ProjectResources = nil
 			}
 			if mode == "no directory" {
 				task.ProjectResources = nil

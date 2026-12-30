@@ -1238,15 +1238,8 @@ func TestLocalDirectoryLockExempt(t *testing.T) {
 	}
 }
 
-// TestChatTaskSkipsPathMutexButKeepsAssignment is the regression test for issue
-// #7344 and for the trap in the obvious one-line fix for it.
-//
-// Two properties, and BOTH have to hold. A chat turn must not queue on the path
-// mutex — that is the reported bug. But it must still resolve an assignment,
-// because that same value is what puts the agent in the user's directory and
-// what stamps the GC meta; freeing the lock by returning no assignment would
-// have moved chat out of the repo it was asked about.
-func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
+// An unsigned chat must fail before waiting on another task's path lock.
+func TestUnsignedChatRejectedBeforePathMutex(t *testing.T) {
 	t.Parallel()
 
 	const daemonID = "d-mine"
@@ -1262,24 +1255,13 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 	worker := Task{ID: "worker-task", IssueID: "issue-1", ProjectResources: resources}
 	chat := Task{ID: "chat-task", ChatSessionID: "sess-1", ProjectResources: resources}
 
-	// Property 1: the chat task still binds to the user's directory.
-	chatAssignment, err := localDirectoryAssignmentForTask(chat, daemonID)
-	if err != nil {
-		t.Fatalf("chat assignment: %v", err)
+	if a, err := localDirectoryAssignmentForTask(chat, daemonID); err == nil || a != nil {
+		t.Fatal("unsigned chat acquired a shared directory")
 	}
-	if chatAssignment == nil {
-		t.Fatal("chat assignment is nil: the chat turn would run outside the user's directory")
+	workerAssignment, err := localDirectoryAssignmentForTask(worker, daemonID)
+	if err != nil || workerAssignment == nil {
+		t.Fatal("missing worker assignment", err)
 	}
-	if chatAssignment.AbsPath != tmp {
-		t.Fatalf("chat assignment path = %q, want %q", chatAssignment.AbsPath, tmp)
-	}
-	if chatAssignment.UsesWorktree() {
-		t.Fatal("chat assignment reports worktree mode for an in_place resource")
-	}
-
-	// The exempt path never calls the server, but a REGRESSION would: it would
-	// park and post waiting_local_directory. Wiring a real client is what makes
-	// that regression fail with the message below instead of a nil-client panic.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -1303,7 +1285,7 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 		t.Fatal("worker lock acquisition returned nil release")
 	}
 	defer release()
-	if got := d.localPathLocks.Holder(chatAssignment.RealPath); got != worker.ID {
+	if got := d.localPathLocks.Holder(workerAssignment.RealPath); got != worker.ID {
 		t.Fatalf("holder = %q, want %q", got, worker.ID)
 	}
 
@@ -1322,8 +1304,8 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 
 	select {
 	case got := <-done:
-		if got.abort {
-			t.Fatal("chat lock acquisition aborted")
+		if !got.abort {
+			t.Fatal("unsigned chat was allowed to proceed")
 		}
 		if got.release != nil {
 			t.Fatal("chat lock acquisition returned a release callback: it took the mutex")
@@ -1333,16 +1315,12 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 	}
 
 	// And it left the holder alone on the way past.
-	if got := d.localPathLocks.Holder(chatAssignment.RealPath); got != worker.ID {
+	if got := d.localPathLocks.Holder(workerAssignment.RealPath); got != worker.ID {
 		t.Fatalf("holder after chat skip = %q, want %q", got, worker.ID)
 	}
 }
 
-// TestChatTaskOnWorktreeResourceKeepsAssignment guards the interaction between
-// the two exemptions: worktree mode is checked first, so a chat task on a
-// worktree resource must still come back with an assignment (its worktree is
-// built from it) rather than falling through to the chat carve-out's nil.
-func TestChatTaskOnWorktreeResourceKeepsAssignment(t *testing.T) {
+func TestUnsignedChatCannotUseWorktree(t *testing.T) {
 	t.Parallel()
 
 	const daemonID = "d-mine"
@@ -1361,31 +1339,8 @@ func TestChatTaskOnWorktreeResourceKeepsAssignment(t *testing.T) {
 		ProjectResources: []ProjectResourceData{{ID: "r1", ResourceType: localDirectoryResourceType, ResourceRef: raw}},
 	}
 
-	assignment, err := localDirectoryAssignmentForTask(chat, daemonID)
-	if err != nil {
-		t.Fatalf("chat assignment: %v", err)
-	}
-	if assignment == nil {
-		t.Fatal("chat assignment on a worktree resource is nil")
-	}
-	if !assignment.UsesWorktree() {
-		t.Fatal("assignment lost worktree mode")
-	}
-
-	d := &Daemon{
-		cfg:            Config{DaemonID: daemonID},
-		localPathLocks: NewLocalPathLocker(),
-		logger:         slog.Default(),
-	}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), chat, slog.Default(), newTestTaskSlot(0))
-	if abort {
-		t.Fatal("chat lock acquisition aborted")
-	}
-	if release != nil {
-		t.Fatal("worktree chat task took the path mutex")
-	}
-	if got := d.localPathLocks.Holder(assignment.RealPath); got != "" {
-		t.Fatalf("holder = %q, want empty", got)
+	if assignment, err := localDirectoryAssignmentForTask(chat, daemonID); err == nil || assignment != nil {
+		t.Fatal("unsigned chat received worktree access")
 	}
 }
 
@@ -1455,4 +1410,14 @@ func TestIssueTasksStillSerialiseOnPathMutex(t *testing.T) {
 		t.Error("waiting task never reported waiting_local_directory to the server")
 	}
 	release()
+}
+
+func TestChatExecutionIsolationAtDaemon(t *testing.T) {
+	for _, task := range []Task{{ChatSessionID: "session", ProjectID: "project"}, {ChatSessionID: "session", IsProjectMainChat: true}} {
+		for _, id := range []string{"", "device"} {
+			if _, err := localDirectoryAssignmentForTask(task, id); err == nil {
+				t.Fatal("project chat must fail closed before directory fallback")
+			}
+		}
+	}
 }

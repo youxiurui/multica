@@ -1836,6 +1836,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireChatOriginIssue(w, r, userID, h.resolveWorkspaceID(r), issue) {
+		return
+	}
 	var req CreateCommentRequest
 	if !decodeCommentRequest(w, r, &req) {
 		return

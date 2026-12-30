@@ -17,6 +17,7 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+export DO_NOT_TRACK=1 NEXT_TELEMETRY_DISABLED=1
 
 # shellcheck disable=SC1091
 . scripts/local-env.sh

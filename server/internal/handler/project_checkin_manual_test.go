@@ -105,6 +105,7 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 			}), testUserID)).Want(http.StatusCreated).JSON(&p)
 			cleanupCreatedProject(t, p.ID, p.ChatSessionID)
 			sid := *p.ChatSessionID
+			dbfx.PermitLead(t, sid)
 			svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
 			if !manual {
 				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now(),description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
@@ -127,7 +128,8 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 					t.Fatal("expected a claimable turn")
 				}
 				testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
-					"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+					"project_permit_fingerprint": body.Task.ProjectPermitFingerprint,
+					"capabilities":               []string{protocol.DaemonCapabilityTaskSupplementV1},
 				}), "taskId", body.Task.ID)).Want(http.StatusOK)
 				return body.Task.ID
 			}
@@ -165,7 +167,7 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 			if sent.Steered || !sent.Queued || sent.TaskID == "" || sent.TaskID == checkID {
 				t.Fatalf("expected a separate user turn, got %+v", sent)
 			}
-			if _, err := h.TaskService.CompleteTask(ctx, parseUUID(checkID), []byte(`{"output":""}`), "", "", "", false, "", ""); err != nil {
+			if _, err := h.TaskService.CompleteTask(ctx, parseUUID(checkID), []byte(`{"output":"","project_resume_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`), "check-session", "/fixture/"+rt, "", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if id := claimAndStart(); id != sent.TaskID || !pending().CanSupplement {

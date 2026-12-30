@@ -77,6 +77,7 @@ const h = vi.hoisted(() => {
     sessions: [] as ChatSession[],
     agents: [] as Agent[],
     projects: [] as Project[],
+    executionAllowed: false,
     pendingTask: null as ChatPendingTask | null,
     messagesQueryEnabled: undefined as boolean | undefined,
     draftRestores: null as
@@ -172,6 +173,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
     ...actual,
     useQuery: (options: { queryKey?: unknown[] }) => {
       const key = options.queryKey ?? [];
+      if (key.includes("chat-execution-access")) return { data: { allowed: h.executionAllowed }, isSuccess: true };
       if (key.includes("agents")) return { data: h.agents };
       if (key.includes("members")) {
         return { data: [{ user_id: "user-1", role: "admin" }] };
@@ -286,7 +288,24 @@ describe("useChatController project context", () => {
     h.projects = [];
   });
 
-  it("removes the project from the current chat without leaving it", () => {
+  it("unlocks only an authorized active project session", () => {
+    const session = makeSession({ id: "bound", agent_id: agentA.id, project_id: project.id });
+    h.store.activeSessionId = session.id;
+    h.sessions = [session];
+    h.agents = [agentA];
+    h.projects = [project];
+    const { result, rerender } = renderHook(() => useChatController());
+    expect(result.current.conversation.isReadOnly).toBe(true);
+    h.executionAllowed = true;
+    rerender();
+    expect(result.current.conversation.isReadOnly).toBe(false);
+    h.sessions = [{ ...session, status: "archived" }];
+    rerender();
+    expect(result.current.conversation.isReadOnly).toBe(true);
+    h.executionAllowed = false;
+  });
+
+  it("keeps project history when switching to a non-project draft", () => {
     const projectSession = makeSession({
       id: "project-session",
       agent_id: "agent-a",
@@ -304,12 +323,9 @@ describe("useChatController project context", () => {
 
     act(() => result.current.handleProjectChange(null));
 
-    expect(h.setProjectMutate).toHaveBeenCalledWith({
-      sessionId: projectSession.id,
-      projectId: null,
-    });
-    expect(h.store.setSelectedProjectId).not.toHaveBeenCalled();
-    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(h.setProjectMutate).not.toHaveBeenCalled();
+    expect(h.store.setSelectedProjectId).toHaveBeenCalledWith(null);
+    expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
   });
 
   it("starts a fresh chat when switching an existing chat to another project", () => {
@@ -383,27 +399,39 @@ describe("useChatController project context", () => {
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
   });
 
-  it("persists the selected project when lazy-creating a session", async () => {
+  it("creates and selects an empty project chat before permission is available", async () => {
     h.store.activeSessionId = null;
     h.store.selectedAgentId = agentA.id;
     h.store.selectedProjectId = project.id;
     h.sessions = [];
     h.agents = [agentA];
     h.projects = [project];
-    vi.mocked(api.sendChatMessage).mockResolvedValue({
-      message_id: "message-1",
-      task_id: "task-1",
-      created_at: new Date(0).toISOString(),
-    } as Awaited<ReturnType<typeof api.sendChatMessage>>);
+    const { result } = renderHook(() => useChatController());
+    expect(result.current.conversation.isReadOnly).toBe(true);
+    await act(async () => {
+      await result.current.createProjectChat();
+    });
+    expect(h.createSessionMutate).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      agent_id: agentA.id,
+      project_id: project.id,
+    });
+    expect(h.store.setActiveSession).toHaveBeenCalledWith("new-session");
+    expect(result.current.conversation.isReadOnly).toBe(true);
+  });
 
+  it("blocks project execution before lazy session creation", async () => {
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = agentA.id;
+    h.store.selectedProjectId = project.id;
+    h.sessions = [];
+    h.agents = [agentA];
+    h.projects = [project];
     const { result } = renderHook(() => useChatController());
     await act(async () => {
-      await result.current.handleSend("hello", undefined, vi.fn());
+      expect(await result.current.handleSend("hello")).toBe(false);
     });
-
-    expect(h.createSessionMutate).toHaveBeenCalledWith(
-      expect.objectContaining({ project_id: project.id }),
-    );
+    expect(h.createSessionMutate).not.toHaveBeenCalled();
   });
 
   it("creates the session untitled and refetches the list once the first send lands", async () => {
@@ -600,7 +628,7 @@ describe("useChatController slash skills", () => {
 
   it("stays empty while the open chat's session row has not loaded", () => {
     const result = render(reviewSession.id, [], [planner, reviewer]);
-    expect(result.current.activeAgent?.id).toBe(planner.id);
+    expect(result.current.activeAgent).toBeNull();
     expect(result.current.slashSkills).toEqual([]);
   });
 
@@ -1640,6 +1668,11 @@ describe("useChatController revoked invoke permission", () => {
 
   afterEach(() => {
     invokableAgentIds.current = null;
+  });
+
+  it("keeps a missing session agent unresolved even when another agent is available", () => {
+    const result = setup("revoked", [revokedSession], [agentB]);
+    expect(result.current.activeAgent).toBeNull();
   });
 
   it("flags the open session's agent as revoked while still resolving it", () => {

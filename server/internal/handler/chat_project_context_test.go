@@ -249,7 +249,7 @@ func TestUpdateChatSession_UpdatesProjectContext(t *testing.T) {
 	}
 }
 
-func TestDeleteProject_ClearsChatSessionContext(t *testing.T) {
+func TestDeleteProject_PermanentlyArchivesChat(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -269,18 +269,17 @@ func TestDeleteProject_ClearsChatSessionContext(t *testing.T) {
 		t.Fatalf("DeleteProject: expected 204, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var storedProjectID *string
-	if err := testPool.QueryRow(context.Background(), `
-		SELECT project_id::text FROM chat_session WHERE id = $1
-	`, sessionID).Scan(&storedProjectID); err != nil {
-		t.Fatalf("load chat session after project delete: %v", err)
+	var storedProjectID, status string
+	dbfx.QueryRow(t, "SELECT project_id::text,status FROM chat_session WHERE id=$1", sessionID).Scan(&storedProjectID, &status)
+	if storedProjectID != projectID || status != "archived" {
+		t.Fatalf("deleted project chat: %s %s", storedProjectID, status)
 	}
-	if storedProjectID != nil {
-		t.Fatalf("project_id = %v after project delete, want null", storedProjectID)
-	}
+	restore := withURLParam(withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/", map[string]any{"archived": false})), "sessionId", sessionID)
+	testutil.Call(t, testHandler.SetChatSessionArchived, restore).Want(http.StatusConflict)
+
 }
 
-func TestClaimTaskByRuntime_ChatProjectContext(t *testing.T) {
+func TestClaimTaskByRuntime_ChatProjectIsolationRequired(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -342,33 +341,20 @@ func TestClaimTaskByRuntime_ChatProjectContext(t *testing.T) {
 
 	var response struct {
 		Task *struct {
-			ID                 string                `json:"id"`
-			ProjectID          string                `json:"project_id"`
-			ProjectTitle       string                `json:"project_title"`
-			ProjectDescription string                `json:"project_description"`
-			ProjectResources   []ProjectResourceData `json:"project_resources"`
-			Repos              []RepoData            `json:"repos"`
+			ID string `json:"id"`
 		} `json:"task"`
 	}
 	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
+		t.Fatal(err)
 	}
-	if response.Task == nil || response.Task.ID != taskID {
-		t.Fatalf("claimed task = %+v, want %s", response.Task, taskID)
+	if response.Task != nil {
+		t.Fatalf("unexpected executable task %s", response.Task.ID)
 	}
-	if response.Task.ProjectID != projectID {
-		t.Fatalf("project_id = %q, want %q", response.Task.ProjectID, projectID)
+	var status string
+	if err := testPool.QueryRow(ctx, "SELECT status FROM agent_task_queue WHERE id = $1", taskID).Scan(&status); err != nil {
+		t.Fatal(err)
 	}
-	if response.Task.ProjectTitle != "Chat claim project" {
-		t.Fatalf("project_title = %q", response.Task.ProjectTitle)
-	}
-	if response.Task.ProjectDescription != "Use the project design system and release branch." {
-		t.Fatalf("project_description = %q", response.Task.ProjectDescription)
-	}
-	if len(response.Task.ProjectResources) != 1 || response.Task.ProjectResources[0].Label != "Chat repository" {
-		t.Fatalf("project_resources = %+v", response.Task.ProjectResources)
-	}
-	if len(response.Task.Repos) != 1 || response.Task.Repos[0].URL != projectRepoURL || response.Task.Repos[0].Ref != projectRepoRef {
-		t.Fatalf("repos = %+v, want project repo only", response.Task.Repos)
+	if status != "failed" {
+		t.Fatalf("expected project task to fail before launch, got %q", status)
 	}
 }

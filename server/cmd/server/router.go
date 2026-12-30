@@ -652,7 +652,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// connection of its own outside the per-installation supervisor. The Router
 	// is the single shared inbound handler injected into every Channel.
 	channelRegistry := channel.NewRegistry()
-	var wecomControls *wecom.Controls
+	wecomControls := wecom.NewControls(wecom.NewStore(queries), h.TaskService, nil)
 	channelRouter := engine.NewRouter(h.IssueService, h.TaskService, queries, engine.RouterConfig{
 		Logger: slog.Default(), Lifecycle: h,
 	})
@@ -1211,6 +1211,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// without one.
 				wecomSet.Typing = wecomTyping
 				wecomControls = wecom.NewControls(wecomStore, h.TaskService, wecomReplier)
+				wecomControls.SubmitIssueAnswer = h.AnswerWeComQuestion
 				wecomSet.Control = wecomControls.Handle
 				channelRouter.Register(wecom.TypeWecom, wecomSet)
 
@@ -1901,6 +1902,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/rate-limits", h.ReportRuntimeRateLimits)
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
+		r.Post("/runtimes/{runtimeId}/chat-preview/{requestId}", h.ReportChatPreview)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
 		r.Post("/runtimes/{runtimeId}/environment-commands/{commandId}/result", h.ReportEnvironmentCommandResult)
@@ -1912,9 +1914,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/supplements/claim", h.ClaimTaskSupplement)
 		r.Post("/tasks/{taskId}/supplements/{commentId}/ack", h.AckTaskSupplement)
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
-		if wecomControls != nil {
-			r.Post("/tasks/{taskId}/interaction", h.TaskInteraction(wecomControls.Exchange))
-		}
+		r.Post("/tasks/{taskId}/project-access", h.ProjectTaskAccess)
+		r.Post("/tasks/{taskId}/interaction", h.TaskInteraction(wecomControls.Exchange))
 		r.Post("/tasks/{taskId}/progress", h.ReportTaskProgress)
 		r.Post("/tasks/{taskId}/complete", h.CompleteTask)
 		r.Post("/tasks/{taskId}/fail", h.FailTask)
@@ -3057,6 +3058,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Explicit "refresh" of a turn's quick actions: re-runs the
 					// daemon suggestion pass for the latest assistant reply (MUL-5149).
 					r.Post("/quick-actions/regenerate", h.RegenerateChatQuickActions)
+					r.With(handler.RequireHumanActor).Get("/origin-issues", h.ListChatOriginIssues)
+					r.With(handler.RequireHumanActor).Post("/file-preview", h.PreviewChatFile)
+					r.With(handler.RequireHumanActor).Get("/execution-access", h.ChatExecutionAccess)
+					r.With(handler.RequireHumanActor).Get("/file-approvals", h.ChatFileApprovals(wecomControls))
+					r.With(handler.RequireHumanActor).Post("/file-approvals", h.ChatFileApprovals(wecomControls))
+					r.With(handler.RequireHumanActor).Post("/origin-issues/{id}/comments", h.CreateComment)
+					r.With(handler.RequireHumanActor).Post("/comments/{commentId}/question-answer", h.AnswerCommentQuestion)
 					r.Get("/messages", h.ListChatMessages)
 					r.Get("/messages/page", h.ListChatMessagesPage)
 					r.Get("/pending-task", h.GetPendingChatTask)

@@ -65,6 +65,12 @@ Envie `/help` em uma DM (no Slack, use `@Multica /help`), ou mencione o bot com 
 
 No Slack, `/new` e `/clear` são comandos de barra nativos em uma DM. O payload de um comando de barra nativo não identifica uma thread de canal, portanto use `@Multica /new [message]` ou `@Multica /clear [message]` dentro da thread desejada.
 
+No privado do WeCom, filtre com `项目`, `项目 NOME` ou `无项目`. Após `继续`, envie `继续 2` em até cinco minutos para trocar de chat com o mesmo agente. Outros agentes abrem na web. Use `新建 NOME` ou `新建 无项目` para criar um chat.
+
+Sem isolamento verificado, o chat fica em modo de leitura. Quem criou o chat pode aprovar ou recusar uma operação de arquivo e retirar a aprovação antes da coleta pelo navegador do computador ou celular, sem WeCom. Apenas tarefas enviadas por um chat privado autorizado do WeCom compartilham a solicitação nele.
+
+No privado do WeCom, responda `回答 1024 1` usando o número da notificação no lugar de 1024. Separe opções por vírgulas e perguntas por ponto e vírgula, como em `回答 1024 1,2；自填 Outra`. Vale a primeira resposta válida.
+
 ## Isolamento de sessões
 
 - O Feishu/Lark separa as sessões por chat; mensagens seguintes no mesmo chat continuam a mesma sessão.
@@ -121,6 +127,10 @@ As duas opções permitem que o mesmo servidor MCP apenas liste abas, alterne en
 `/approve CÓDIGO auto` também permite que o mesmo servidor MCP crie abas, abra URLs HTTP ou HTTPS, volte à página anterior, faça cliques simples, passe o cursor sobre elementos, procure elementos e aguarde. A autorização termina com a execução atual e dura no máximo 24 horas. Novas tentativas exigem outra autorização. Um clique pode enviar um formulário, excluir dados ou iniciar um build sem nova confirmação.
 
 Capturas de tela, leitura de logs e comandos do sistema exigem autorização separada. Não é possível aprovar aqui o login, o preenchimento de formulários ou a execução de scripts arbitrários. As permissões do site permanecem iguais.
+
+No mesmo chat pelo navegador do computador ou celular, aprove ou negue o acesso ao arquivo solicitado no WeCom apenas neste turno. Retire a aprovação antes que o dispositivo a receba.
+
+Envie `/revoke 1234abcd` com o número para revogar uma aprovação única de arquivo ou comando antes que o dispositivo a receba. Em dispositivos compatíveis, revogar o acesso a arquivos já recebido interrompe toda a rodada. Repita o comando para verificar a confirmação da parada. As mudanças feitas permanecem.
 
 Envie `/revoke` nessa conversa privada para revogar essas autorizações, mesmo entre execuções. Elas também expiram quando `/stop` interrompe a execução ou o servidor reinicia.
 

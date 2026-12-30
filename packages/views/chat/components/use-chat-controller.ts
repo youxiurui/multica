@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
@@ -16,7 +17,6 @@ import {
 } from "@multica/core/chat/queries";
 import {
   useCreateChatSession,
-  useSetChatSessionProject,
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
@@ -60,10 +60,8 @@ export function isStillOnComposeTarget(
  *  - `awaitSession`: an active session id is set but its row has not loaded
  *    yet. Bail so a persisted selection resolving before its sessions query
  *    cannot misfile a project change into the new-chat draft.
- *  - `detachCurrent`: removing context from the open session — safe in place,
- *    it only changes what future turns receive.
- *  - `startFreshChat`: switching to a DIFFERENT project. A fresh chat is
- *    started so the old project's provider memory / reused workdir cannot
+ *  - `startFreshChat`: changing or removing a project starts a new chat
+ *    so the old project's provider memory / reused workdir cannot
  *    bleed in. It must stay bound to the agent whose session we are leaving
  *    (`agentId`): clearing the active session otherwise drops selection back
  *    to the stored `selectedAgentId`, which can be a stale preference for a
@@ -73,8 +71,7 @@ export function isStillOnComposeTarget(
  */
 export type ProjectContextChange =
   | { kind: "awaitSession" }
-  | { kind: "detachCurrent"; sessionId: string }
-  | { kind: "startFreshChat"; agentId: string; projectId: string }
+  | { kind: "startFreshChat"; agentId: string; projectId: string | null }
   | { kind: "setDraftProject"; projectId: string | null };
 
 export type ChatArchiveAdvanceDirection = "next" | "prev";
@@ -91,9 +88,6 @@ export function planProjectContextChange(input: {
 }): ProjectContextChange {
   if (input.activeSessionId) {
     if (!input.currentSession) return { kind: "awaitSession" };
-    if (input.targetProjectId === null) {
-      return { kind: "detachCurrent", sessionId: input.currentSession.id };
-    }
     return {
       kind: "startFreshChat",
       agentId: input.currentSession.agent_id,
@@ -147,7 +141,7 @@ export function useChatWorkspaceController(opts?: {
   const { data: sessions = [], isSuccess: sessionsLoaded } = useQuery(
     chatSessionsOptions(wsId),
   );
-  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
+  const { data: projects = [] } = useQuery(
     projectListOptions(wsId),
   );
 
@@ -155,25 +149,20 @@ export function useChatWorkspaceController(opts?: {
     ? sessions.find((s) => s.id === activeSessionId)
     : null;
   const isSessionArchived = currentSession?.status === "archived";
-  const candidateProjectId = currentSession
+  const activeProjectId = currentSession
     ? currentSession.project_id ?? null
     : selectedProjectId;
-  const activeProjectId =
-    candidateProjectId &&
-    (!projectsLoaded || projects.some((project) => project.id === candidateProjectId))
-      ? candidateProjectId
-      : null;
-
-  // Normalize stale locally persisted project preference once projects settle.
-  useEffect(() => {
-    if (getCurrentWsId() !== wsId) return;
-    if (!projectsLoaded || !selectedProjectId) return;
-    if (projects.some((project) => project.id === selectedProjectId)) return;
-    setSelectedProjectId(null);
-  }, [wsId, projectsLoaded, projects, selectedProjectId, setSelectedProjectId]);
-
+  const execution = useQuery({
+    queryKey: ["chat-execution-access", wsId, user?.id, activeSessionId, activeProjectId],
+    enabled: Boolean(isActive && wsId && currentSession?.project_id && !isSessionArchived),
+    queryFn: () => api.chatExecutionAccess(activeSessionId!),
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 10000,
+  });
+  const projectReadOnly = Boolean(activeProjectId) &&
+    (!currentSession || !execution.isSuccess || execution.data?.allowed !== true);
   const createSession = useCreateChatSession();
-  const setSessionProject = useSetChatSessionProject();
   const setArchived = useSetChatSessionArchived();
 
   const currentMember = members.find((m) => m.user_id === user?.id);
@@ -189,10 +178,9 @@ export function useChatWorkspaceController(opts?: {
 
   // Resolve selected agent: open session's agent → stored preference → first available.
   const activeAgent =
-    sessionAgent ??
-    availableAgents.find((a) => a.id === selectedAgentId) ??
-    availableAgents[0] ??
-    null;
+    activeSessionId
+      ? sessionAgent
+      : (availableAgents.find((a) => a.id === selectedAgentId) ?? availableAgents[0] ?? null);
 
   // An open chat only exposes its own agent's skills (never falls back to
   // stored preference while the session row or agent list is loading).
@@ -212,7 +200,7 @@ export function useChatWorkspaceController(opts?: {
   const currentHasUnread =
     sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
 
-  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
+  const sessionPromiseRef = useRef(new Map<string, Promise<string>>());
   const ensureSession = useCallback(async (): Promise<string | null> => {
     if (
       activeSessionId &&
@@ -223,7 +211,9 @@ export function useChatWorkspaceController(opts?: {
       return activeSessionId;
     }
     if (!activeAgent) return null;
-    if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
+    const key = JSON.stringify([wsId, activeAgent.id, activeProjectId]);
+    const pending = sessionPromiseRef.current.get(key);
+    if (pending) return pending;
 
     const promise = createSession
       .mutateAsync({
@@ -232,11 +222,11 @@ export function useChatWorkspaceController(opts?: {
         project_id: activeProjectId,
       })
       .then((session) => session.id);
-    sessionPromiseRef.current = { wsId, promise };
+    sessionPromiseRef.current.set(key, promise);
     try {
       return await promise;
     } finally {
-      if (sessionPromiseRef.current?.promise === promise) sessionPromiseRef.current = null;
+      sessionPromiseRef.current.delete(key);
     }
   }, [
     wsId,
@@ -256,8 +246,9 @@ export function useChatWorkspaceController(opts?: {
     if (sessions.some((s) => s.id === activeSessionId)) return;
     if (hasInFlightPendingTask(qc, activeSessionId)) return;
     uiLogger.info("clearing dangling activeSessionId", { sessionId: activeSessionId });
+    setSelectedProjectId(null);
     setActiveSession(null);
-  }, [wsId, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession]);
+  }, [wsId, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession, setSelectedProjectId]);
 
   const onSendAccepted = useCallback(
     ({ sessionId, sentFromSessionId, stillInSourceWorkspace, commitInput }: SendAcceptedContext) => {
@@ -290,7 +281,7 @@ export function useChatWorkspaceController(opts?: {
     slashSkillAgent,
     memberRole,
     isActive,
-    isReadOnly: isSessionArchived,
+    isReadOnly: isSessionArchived || projectReadOnly,
     noAgent,
     ensureSession,
     onSendAccepted,
@@ -393,9 +384,6 @@ export function useChatWorkspaceController(opts?: {
       switch (plan.kind) {
         case "awaitSession":
           return;
-        case "detachCurrent":
-          setSessionProject.mutate({ sessionId: plan.sessionId, projectId: null });
-          break;
         case "startFreshChat":
           setSelectedAgentId(plan.agentId);
           setSelectedProjectId(plan.projectId);
@@ -411,7 +399,6 @@ export function useChatWorkspaceController(opts?: {
       activeProjectId,
       activeSessionId,
       currentSession,
-      setSessionProject,
       setSelectedAgentId,
       setSelectedProjectId,
       setActiveSession,
@@ -461,9 +448,23 @@ export function useChatWorkspaceController(opts?: {
     activeSessionId,
     selectedAgentId,
     activeProjectId,
+    projectAccessDenied: projectReadOnly && !isSessionArchived && execution.isSuccess
+      ? execution.data?.reason ?? true
+      : false,
+    createProjectChat: async () => {
+      if (!activeProjectId || activeSessionId || !activeAgent) return;
+      const id = await ensureSession();
+      if (!id) return;
+      await refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+      const live = useChatStore.getState();
+      if (getCurrentWsId() === wsId && !live.activeSessionId &&
+          live.selectedProjectId === activeProjectId && live.selectedAgentId === selectedAgentId) {
+        setActiveSession(id);
+      }
+    },
     projectContextUnsupported: projectContextSupport === false,
     isProjectUpdating:
-      setSessionProject.isPending || (!!activeSessionId && !currentSession),
+      !!activeSessionId && !currentSession,
     currentSession,
     isSessionArchived,
     isAgentArchived: conversation.isAgentArchived,

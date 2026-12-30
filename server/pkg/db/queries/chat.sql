@@ -117,12 +117,11 @@ WHERE m.chat_session_id = $1
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT $2;
 
--- name: ClearChatSessionProjectByProject :exec
--- Project references are intentionally soft (no database FK). Keep chat
--- history while removing the context selection when a project is deleted.
+-- name: ArchiveDeletedProjectChats :exec
+-- Keep the original project ID so deletion cannot turn a chat into an unscoped session.
 -- Do not touch updated_at: context cleanup is not chat activity.
 UPDATE chat_session
-SET project_id = NULL
+SET status = 'archived', pinned_at = NULL
 WHERE project_id = $1 AND workspace_id = $2;
 
 -- name: GetChatSession :one
@@ -207,6 +206,9 @@ ORDER BY (cs.pinned_at IS NOT NULL) DESC, cs.pinned_at DESC, COALESCE(lm.created
 -- on status here is the single source of truth for all unread surfaces (FAB,
 -- sidebar Chat tab, chat-window header) — see MUL-4360.
 SELECT cs.*,
+       (cs.status = 'archived' AND cs.project_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM project p WHERE p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+       ))::boolean AS project_deleted,
        CASE WHEN cs.status = 'archived' THEN 0
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
@@ -298,7 +300,9 @@ ORDER BY COALESCE(lm.created_at, d.updated_at, cs.updated_at) DESC;
 
 -- name: UpdateChatSessionTitle :one
 UPDATE chat_session SET title = $2, updated_at = now()
-WHERE id = $1
+WHERE chat_session.id = $1 AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
 RETURNING *;
 
 -- name: MarkChatSessionExplicitlyCreated :one
@@ -363,7 +367,9 @@ RETURNING *;
 -- changing context is not conversation activity and must not reorder history.
 UPDATE chat_session
 SET project_id = sqlc.narg('project_id')
-WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
+WHERE chat_session.id = sqlc.arg('id') AND chat_session.workspace_id = sqlc.arg('workspace_id') AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
 RETURNING *;
 
 -- name: UpdateChatSessionTitleIfCurrent :one
@@ -398,7 +404,9 @@ RETURNING *;
 UPDATE chat_session
 SET status = CASE WHEN @archived::bool THEN 'archived' ELSE 'active' END,
     updated_at = now()
-WHERE id = $1
+WHERE chat_session.id = $1 AND (chat_session.project_id IS NULL OR EXISTS (
+    SELECT 1 FROM project p WHERE p.id = chat_session.project_id AND p.workspace_id = chat_session.workspace_id
+))
 RETURNING *;
 
 -- name: UpdateChatSessionSession :exec
@@ -2056,4 +2064,60 @@ WHERE workspace_id = $1
   AND status = 'active'
   AND is_project_main = FALSE
 ORDER BY created_at ASC
+LIMIT 1;
+
+-- name: ListChatOriginIssues :many
+SELECT i.id, i.title, i.number, i.status, i.project_id
+FROM agent_task_queue t
+JOIN issue i ON i.origin_type = 'agent_create' AND i.origin_id = t.id
+    AND i.creator_type = 'agent' AND i.creator_id = t.agent_id
+WHERE t.chat_session_id = $1 AND i.workspace_id = $2
+ORDER BY i.created_at DESC, i.id;
+
+-- name: PinChatProjectBinding :one
+-- Record the unique directory on the original runtime. No binding can
+-- be inferred for an old session from a later revision of the project.
+UPDATE chat_session cs
+SET project_binding = (
+    SELECT CASE WHEN count(*) = 1 THEN (jsonb_agg(jsonb_build_object(
+        'lead_binding', CASE WHEN cs.is_project_main THEN gen_random_uuid() END,
+        'workspace_id', cs.workspace_id, 'chat_id', cs.id, 'creator_id', cs.creator_id,
+        'project_id', cs.project_id, 'runtime_id', rt.id, 'agent_id', cs.agent_id,
+        'resource_id', pr.id, 'daemon_id', rt.daemon_id, 'device_owner_id', rt.owner_id,
+        'local_path', pr.resource_ref->>'local_path',
+        'execution_mode', COALESCE(NULLIF(pr.resource_ref->>'execution_mode',''), 'in_place')
+    ))->0) END
+    FROM agent_runtime rt JOIN project_resource pr ON pr.workspace_id = rt.workspace_id
+    WHERE rt.id = cs.runtime_id AND rt.workspace_id = cs.workspace_id
+      AND rt.runtime_mode = 'local' AND rt.daemon_id <> ''
+      AND pr.project_id = cs.project_id AND pr.resource_type = 'local_directory'
+      AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+      AND btrim(pr.resource_ref->>'local_path') <> ''
+)
+WHERE cs.id = @session_id AND cs.workspace_id = @workspace_id
+  AND cs.project_id IS NOT NULL AND (cs.project_binding IS NULL OR cs.is_project_main)
+RETURNING cs.*;
+
+-- name: LatestProjectChatCheckpoint :one
+-- A missing or failed latest turn must never select an older checkpoint.
+SELECT t.id, t.agent_id, t.runtime_id, t.initiator_user_id, t.session_id,
+       t.work_dir, t.status, t.session_rollout_missing, t.channel_context_revision,
+       COALESCE(t.result->>'project_resume_sha256', '')::text AS resume_digest
+FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
+WHERE cs.workspace_id = @workspace_id AND cs.id = @chat_id
+  AND (NOT cs.is_project_main OR t.agent_id = cs.agent_id)
+  -- A first-turn retry can replay its original input only if no thread
+  -- was ever recorded. Any earlier checkpoint must still validate below.
+  AND NOT (cs.is_project_main AND cs.session_id IS NULL AND cs.work_dir IS NULL
+      AND t.status = 'failed' AND t.session_id IS NULL AND t.work_dir IS NULL
+      AND NOT t.session_rollout_missing AND t.result->>'project_resume_sha256' IS NULL
+      AND EXISTS (SELECT 1 FROM agent_task_queue child
+          WHERE child.id = @claim_id AND child.retry_of_task_id = t.id
+          AND child.chat_session_id = cs.id AND child.agent_id = t.agent_id
+          AND child.runtime_id = t.runtime_id AND child.initiator_user_id = t.initiator_user_id
+          AND child.chat_input_task_id = t.chat_input_task_id))
+  AND t.id <> @claim_id AND t.status IN ('completed','failed','cancelled')
+  AND NOT (t.status = 'failed' AND t.started_at IS NULL AND t.session_id IS NULL AND t.failure_reason IS NOT DISTINCT FROM 'project_not_delivered')
+ORDER BY t.completed_at DESC NULLS FIRST, t.created_at DESC, t.id DESC
 LIMIT 1;

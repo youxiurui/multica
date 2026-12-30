@@ -70,10 +70,14 @@ func TestProjectCreatorDeletionPreservesWorkspaceData(t *testing.T) {
 			var issueProject, sessionProject *string
 			dbfx.QueryRow(t, "SELECT project_id::text FROM issue WHERE id=$1", issue).Scan(&issueProject)
 			dbfx.QueryRow(t, "SELECT project_id::text FROM chat_session WHERE id=$1", session).Scan(&sessionProject)
-			for _, ref := range []*string{issueProject, sessionProject} {
-				if deleted && ref != nil || !deleted && (ref == nil || *ref != project.ID) {
-					t.Fatalf("project reference = %v, deleted = %v", ref, deleted)
-				}
+			if deleted && issueProject != nil || !deleted && (issueProject == nil || *issueProject != project.ID) {
+				t.Fatal("wrong issue project")
+			}
+			if sessionProject == nil || *sessionProject != project.ID {
+				t.Fatal("lost chat binding")
+			}
+			if deleted && dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE id=$1 AND status='archived'`, session) != 1 {
+				t.Fatal("deleted project chat was not archived")
 			}
 		})
 	}

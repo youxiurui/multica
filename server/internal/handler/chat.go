@@ -148,6 +148,13 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create chat session")
 		return
 	}
+	if projectID.Valid {
+		session, err = qtx.PinChatProjectBinding(r.Context(), db.PinChatProjectBindingParams{SessionID: session.ID, WorkspaceID: workspaceUUID})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to bind project directory")
+			return
+		}
+	}
 	session, err = qtx.MarkChatSessionExplicitlyCreated(r.Context(), session.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark chat session explicit")
@@ -230,19 +237,20 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:             uuidToString(s.ID),
+				WorkspaceID:    uuidToString(s.WorkspaceID),
+				AgentID:        uuidToString(s.AgentID),
+				CreatorID:      uuidToString(s.CreatorID),
+				ProjectID:      uuidToPtr(s.ProjectID),
+				ProjectDeleted: s.ProjectDeleted,
+				Title:          s.Title,
+				Status:         s.Status,
+				HasUnread:      s.UnreadCount > 0,
+				UnreadCount:    int(s.UnreadCount),
+				LastMessage:    buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:         s.PinnedAt.Valid,
+				CreatedAt:      timestampToString(s.CreatedAt),
+				UpdatedAt:      timestampToString(s.UpdatedAt),
 			})
 		}
 	} else {
@@ -498,6 +506,10 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 		err     error
 	)
 	var projectIDChanged bool
+	if hasProjectID && len(session.ProjectBinding) > 0 {
+		writeError(w, http.StatusConflict, "start a new chat to change the project")
+		return
+	}
 	if hasTitle {
 		title := strings.TrimSpace(*req.Title)
 		if title == "" {
@@ -694,6 +706,10 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 		ID:       session.ID,
 		Archived: req.Archived,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "deleted project chats are permanently archived")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update chat session")
 		return
@@ -999,6 +1015,20 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if session.ProjectID.Valid && !session.IsProjectMain {
+		if !h.requireChatProjectVisible(w, r, workspaceID, session.ProjectID, session.AgentID) {
+			return
+		}
+		if _, err := service.ResolveChatDirectory(r.Context(), h.Queries, session); err != nil {
+			switch {
+			case errors.Is(err, service.ErrChatOffline), errors.Is(err, service.ErrChatDirectory), errors.Is(err, service.ErrChatDevice):
+				writeError(w, http.StatusConflict, err.Error())
+			default:
+				writeError(w, http.StatusInternalServerError, "failed to verify project directory")
+			}
+			return
+		}
+	}
 	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
 		return
 	}
@@ -1046,6 +1076,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeChatSubmissionError(w, err)
 		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
+		case errors.Is(err, service.ErrChatIsolationRequired):
+			writeError(w, http.StatusForbidden, service.ErrChatIsolationRequired.Error())
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
@@ -2446,13 +2478,14 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 // Response types & helpers
 
 type ChatSessionResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	AgentID     string  `json:"agent_id"`
-	CreatorID   string  `json:"creator_id"`
-	ProjectID   *string `json:"project_id"`
-	Title       string  `json:"title"`
-	Status      string  `json:"status"`
+	ProjectDeleted bool    `json:"project_deleted,omitempty"`
+	ID             string  `json:"id"`
+	WorkspaceID    string  `json:"workspace_id"`
+	AgentID        string  `json:"agent_id"`
+	CreatorID      string  `json:"creator_id"`
+	ProjectID      *string `json:"project_id"`
+	Title          string  `json:"title"`
+	Status         string  `json:"status"`
 	// Only populated by list endpoints — single-session fetches return 0/false/nil.
 	// HasUnread is kept as a convenience (== UnreadCount > 0) for existing consumers.
 	HasUnread   bool             `json:"has_unread"`
@@ -2717,4 +2750,73 @@ func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjec
 		}
 	}
 	return p, tx.Commit(ctx)
+}
+
+// The creation task is stamped by the server. Chat text and issue mentions
+// never establish a relationship between a conversation and an issue.
+func (h *Handler) chatOriginIssues(w http.ResponseWriter, r *http.Request, userID, workspaceID, sessionID string) ([]db.ListChatOriginIssuesRow, bool) {
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	if !ok {
+		return nil, false
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return nil, false
+	}
+	if session.ProjectID.Valid && !hidden.CanSeeProject(session.ProjectID) {
+		writeError(w, http.StatusNotFound, "chat session not found")
+		return nil, false
+	}
+	rows, err := h.Queries.ListChatOriginIssues(r.Context(), db.ListChatOriginIssuesParams{ChatSessionID: session.ID, WorkspaceID: session.WorkspaceID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list chat issues")
+		return nil, false
+	}
+	visible := make([]db.ListChatOriginIssuesRow, 0, len(rows))
+	for _, row := range rows {
+		if hidden.CanSeeProject(row.ProjectID) {
+			visible = append(visible, row)
+		}
+	}
+	return visible, true
+}
+
+func (h *Handler) ListChatOriginIssues(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	rows, ok := h.chatOriginIssues(w, r, userID, ctxWorkspaceID(r.Context()), chi.URLParam(r, "sessionId"))
+	if !ok {
+		return
+	}
+	result := make([]map[string]string, 0, len(rows))
+	if len(rows) > 0 {
+		prefix := h.getIssuePrefix(r.Context(), parseUUID(ctxWorkspaceID(r.Context())))
+		for _, row := range rows {
+			result = append(result, map[string]string{"id": uuidToString(row.ID), "identifier": prefix + "-" + strconv.Itoa(int(row.Number)), "title": row.Title, "status": row.Status})
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) requireChatOriginIssue(w http.ResponseWriter, r *http.Request, userID, workspaceID string, issue db.Issue) bool {
+	if sessionID := chi.URLParam(r, "sessionId"); sessionID != "" {
+		rows, ok := h.chatOriginIssues(w, r, userID, workspaceID, sessionID)
+		if !ok {
+			return false
+		}
+		linked := false
+		for _, row := range rows {
+			if row.ID == issue.ID {
+				linked = true
+				break
+			}
+		}
+		if !linked {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return false
+		}
+	}
+	return true
 }

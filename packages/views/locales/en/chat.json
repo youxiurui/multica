@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "Revoke future access",
+    "repeat": "Task or chat access allows repeats until expiry. Appended text may vary.",
+    "task": "Allow for this task",
+    "session": "Allow for this chat",
+    "once": "One-time file access",
+    "active": "Access active",
+    "revoking": "Stopping...",
+    "offline": "Device offline or unresponsive",
+    "ended": "Turn ended",
+    "stopped": "Stopped and revoked",
+    "stop": "Revoke and stop turn",
+    "title": "File access for this turn",
+    "approve": "Approve",
+    "deny": "Deny",
+    "revoke": "Withdraw before collection",
+    "error": "Decision not saved. Check the current request."
+  },
   "page": {
     "title": "Chat",
     "no_agent_title": "No agent to chat with yet",
@@ -48,6 +66,9 @@
     "change_project_context": "Change project context",
     "remove_project_context": "Remove project context",
     "no_projects": "No projects yet",
+    "project_files": {"create": "Create read-only chat", "path": "Relative file path", "preview": "Preview", "ready": "Directory verified", "denied": "Preview unavailable", "missing": "Device or directory unavailable"},
+    "project_denial": {"expired": "Execution permission expired.", "device": "The original device changed or is unavailable.", "directory": "The bound directory changed or is unavailable.", "offline": "The original device is offline."},
+    "project_read_only": "Read-only. Ask your administrator to check execution permission for session",
     "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade",
     "steer": "Steer",
     "queue": "Queue",

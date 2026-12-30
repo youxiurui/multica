@@ -103,6 +103,7 @@ func buildInboxMarkdown(item map[string]any, workspaceID, slug string, c copyPac
 	b.WriteString("] ")
 	b.WriteString(title)
 	b.WriteString("**")
+	b.WriteString(c.Chat.issueAnswerHint(item))
 	if body != "" {
 		b.WriteString("\n")
 		b.WriteString(body)
@@ -118,7 +119,7 @@ func buildInboxMarkdown(item map[string]any, workspaceID, slug string, c copyPac
 	}
 	// Truncate the body only. Prefix + link must survive intact so the
 	// user still gets the "view detail" affordance.
-	prefix := "**[" + c.label(typeStr) + "] " + title + "**"
+	prefix := "**[" + c.label(typeStr) + "] " + title + "**" + c.Chat.issueAnswerHint(item)
 	suffix := ""
 	if link != "" {
 		suffix = "\n[" + c.InboxDetailLink + "](" + link + ")"
@@ -153,7 +154,7 @@ func buildInboxMarkdown(item map[string]any, workspaceID, slug string, c copyPac
 		titleRoom = 0
 	}
 	return "**[" + c.label(typeStr) + "] " +
-		truncateRunes(title, titleRoom) + "...**" + suffix
+		truncateRunes(title, titleRoom) + "...**" + c.Chat.issueAnswerHint(item) + suffix
 }
 
 // inboxItemBody extracts the body/description string from an inbox_item map.

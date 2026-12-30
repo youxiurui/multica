@@ -78,6 +78,9 @@ catalogs:
     cmdk:
       specifier: ^1.1.1
       version: 1.1.1
+    diff:
+      specifier: 8.0.3
+      version: 8.0.3
     entities:
       specifier: ^6.0.1
       version: 6.0.1
@@ -1357,6 +1360,9 @@ importers:
       cmdk:
         specifier: 'catalog:'
         version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      diff:
+        specifier: 'catalog:'
+        version: 8.0.3
       docx-preview:
         specifier: ^0.4.1
         version: 0.4.1

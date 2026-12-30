@@ -1,4 +1,22 @@
 {
+  "file_approval": {
+    "cancelReuse": "Revocar acceso futuro",
+    "repeat": "El acceso por tarea o chat permite repetir hasta que caduque. El texto añadido puede variar.",
+    "task": "Permitir en esta tarea",
+    "session": "Permitir en este chat",
+    "once": "Acceso único al archivo",
+    "active": "Acceso activo",
+    "revoking": "Deteniendo…",
+    "offline": "Dispositivo sin conexión o sin respuesta",
+    "ended": "Turno finalizado",
+    "stopped": "Detenido y revocado",
+    "stop": "Revocar y detener el turno",
+    "title": "Acceso a archivos en este turno",
+    "approve": "Aprobar",
+    "deny": "Denegar",
+    "revoke": "Retirar antes de la recepción",
+    "error": "Decisión no guardada. Revisa la solicitud."
+  },
   "page": {
     "title": "Chat",
     "select_prompt": "Elige una conversación, o empieza una nueva con +",
@@ -48,6 +66,9 @@
     "change_project_context": "Cambiar contexto del proyecto",
     "remove_project_context": "Quitar contexto del proyecto",
     "no_projects": "Aún no hay proyectos",
+    "project_files": {"create": "Crear chat de solo lectura", "path": "Ruta relativa", "preview": "Vista previa", "ready": "Directorio verificado", "denied": "Vista previa no disponible", "missing": "Dispositivo o directorio no disponible"},
+    "project_denial": {"expired": "Permiso caducado.", "device": "El dispositivo original cambió o no está disponible.", "directory": "La carpeta vinculada cambió o no está disponible.", "offline": "Dispositivo sin conexión."},
+    "project_read_only": "Solo lectura. Pide al administrador que compruebe el permiso de ejecución de la sesión",
     "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización",
     "steer": "Intervenir",
     "queue": "En cola",

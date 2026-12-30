@@ -4,7 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/integrations/wecom"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -688,5 +693,94 @@ func TestAgentQuestionDismissAfterAnswerDeleteKeepsReminderArchived(t *testing.T
 	testHandler.announceReopenedQuestions(del, deleted, "member", testUserID)
 	if n := openReminders(); n != 0 {
 		t.Fatalf("a closed question's reminder must stay archived, %d open", n)
+	}
+}
+
+func TestChatOriginQuestionRace(t *testing.T) {
+	t.Run("wecom-first", func(t *testing.T) { testChatOriginAnswers(t, true) })
+	t.Run("concurrent", func(t *testing.T) { testChatOriginAnswers(t, false) })
+}
+
+func testChatOriginAnswers(t *testing.T, botFirst bool) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	source := dbfx.ChatSession(t, f.agentID, testutil.Cols{"explicitly_created_at": testutil.Raw("now()")})
+	other := dbfx.ChatSession(t, f.agentID, testutil.Cols{"explicitly_created_at": testutil.Raw("now()")})
+	origin := dbfx.Task(t, f.agentID, testutil.Cols{"runtime_id": f.runtimeID, "chat_session_id": source, "status": "completed"})
+	dbfx.Exec(t, `UPDATE issue SET origin_type='agent_create', origin_id=$1, creator_type='agent', creator_id=$2 WHERE id=$3`, origin, f.agentID, f.issueID)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, f.taskID)
+	inboxID := dbfx.Insert(t, "inbox_item", testutil.Cols{"workspace_id": testWorkspaceID, "recipient_type": "member", "recipient_id": testUserID, "type": "agent_question", "severity": "action_required", "issue_id": f.issueID, "title": "Question", "details": `{"comment_id":"` + q.ID + `"}`})
+	code, err := strconv.ParseUint(inboxID[24:], 16, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controls := wecom.NewControls(wecom.NewStore(testHandler.Queries), nil, &wecom.OutboundReplier{})
+	controls.SubmitIssueAnswer = testHandler.AnswerWeComQuestion
+	bot := func(userID string) string {
+		msg := channel.InboundMessage{MessageID: "test", CommandText: "回答 " + strconv.FormatUint(code, 10) + " 1", Raw: []byte(`{"msg_type":"text"}`)}
+		msg.Source.ChatType = channel.ChatTypeP2P
+		msg.Source.SenderID = "sender"
+		reply, _ := controls.Handle(t.Context(), engine.ResolvedInstallation{WorkspaceID: parseUUID(testWorkspaceID)}, engine.ResolvedIdentity{UserID: parseUUID(userID)}, msg)
+		return reply
+	}
+	if reply := bot(f.agentID); !strings.Contains(reply, "无权") {
+		t.Fatalf("wrong member: %s", reply)
+	}
+	submit := func(session string) int {
+		req := newRequest(http.MethodPost, "/api/comments/"+q.ID+"/question-answer", map[string]any{"answers": []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}})
+		req = withURLParam(req, "commentId", q.ID)
+		if session != "" {
+			req = withURLParams(req, "commentId", q.ID, "sessionId", session)
+		}
+		w := httptest.NewRecorder()
+		testHandler.AnswerCommentQuestion(w, req)
+		return w.Code
+	}
+	if got := submit(other); got != http.StatusNotFound {
+		t.Fatalf("unrelated chat: %d", got)
+	}
+	if botFirst {
+		if reply := bot(testUserID); !strings.Contains(reply, "已提交") {
+			t.Fatalf("bot answer: %s", reply)
+		}
+		if submit(source) != http.StatusConflict || submit("") != http.StatusConflict {
+			t.Fatal("web did not observe bot answer")
+		}
+	} else {
+		start := make(chan struct{})
+		results := make(chan int, 3)
+		for _, id := range []string{source, ""} {
+			go func() { <-start; results <- submit(id) }()
+		}
+		go func() {
+			<-start
+			reply := bot(testUserID)
+			switch {
+			case strings.Contains(reply, "已提交"):
+				results <- http.StatusCreated
+			case strings.Contains(reply, "已回答"):
+				results <- http.StatusConflict
+			default:
+				results <- 0
+			}
+		}()
+		close(start)
+		codes := map[int]int{}
+		for range 3 {
+			codes[<-results]++
+		}
+		if codes[http.StatusCreated] != 1 || codes[http.StatusConflict] != 2 {
+			t.Fatalf("responses: %v", codes)
+		}
+	}
+	if reply := bot(testUserID); !strings.Contains(reply, "已回答") {
+		t.Fatalf("duplicate: %s", reply)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id=$1`, q.ID); n != 1 {
+		t.Fatalf("answers: %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND id<>$3`, f.issueID, f.agentID, f.taskID); n != 1 {
+		t.Fatalf("wakeups: %d", n)
 	}
 }

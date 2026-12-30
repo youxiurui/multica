@@ -1790,6 +1790,9 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 	if ack.PendingModelList != nil {
 		resp["pending_model_list"] = ack.PendingModelList
 	}
+	if ack.ChatPreview != nil {
+		resp["chat_preview"] = ack.ChatPreview
+	}
 	if ack.PendingLocalSkills != nil {
 		resp["pending_local_skills"] = ack.PendingLocalSkills
 	}
@@ -2252,6 +2255,10 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	// slow shared store cannot stall the heartbeat on empty-queue ticks; the
 	// claim runs unbounded (it inherits only ctx) because its Lua side
 	// effects cannot be safely aborted mid-script.
+	if value, ok := h.chatPreviews.Load(runtimeID); ok {
+		p := value.(*pendingPreview)
+		p.delivered.Do(func() { ack.ChatPreview = &p.request })
+	}
 	probeSkillsStart := time.Now()
 	hasSkills, probeErr := probeHeartbeatQueue(ctx, runtimeID, pipelinedSkills, h.LocalSkillListStore.HasPending)
 	m.ProbeSkillsMs = time.Since(probeSkillsStart).Milliseconds()
@@ -4417,6 +4424,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 		}
+		if len(cs.ProjectBinding) > 0 {
+			digest, checkpointErr := service.ProjectCheckpoint(r.Context(), h.Queries, cs, *task)
+			if err := checkpointErr; err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.failClaimedTaskBeforeLaunch(r.Context(), task, err.Error(), taskfailure.ReasonRuntimeAccessDenied, "project_checkpoint_unavailable", http.StatusForbidden, err.Error())
+			}
+			resp.ProjectResumeSHA256 = digest
+			resp.PriorSessionID = cs.SessionID.String
+			resp.PriorWorkDir = cs.WorkDir.String
+		}
+		fingerprint, authErr := h.TaskService.ChatExecutionFingerprint(r.Context(), h.Queries, cs, task.InitiatorUserID)
+		resp.ProjectPermitFingerprint = fingerprint
+		if err := authErr; err != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+				h.failClaimedTaskBeforeLaunch(r.Context(), task, err.Error(), taskfailure.ReasonProjectNotDelivered, "project_isolation_unavailable", http.StatusForbidden, err.Error())
+		}
 		resp.ChatSessionID = uuidToString(cs.ID)
 		resp.ThreadName = cs.Title
 		// Legacy compatibility: agent creation no longer creates intro chats,
@@ -4479,6 +4502,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
+		if cs.IsProjectMain {
+			var binding service.ChatDirectory
+			if json.Unmarshal(cs.ProjectBinding, &binding) != nil || binding.LeadBinding == "" || cs.AgentID != task.AgentID || cs.RuntimeID != task.RuntimeID {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, "invalid lead binding", taskfailure.ReasonProjectNotDelivered, "invalid_lead_binding", http.StatusForbidden, "invalid lead binding")
+			}
+			resp.ProjectLeadBinding = binding.LeadBinding
+		}
 		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
@@ -4545,7 +4575,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// Context-scoped channel tasks always resolve both fields from task
 			// rows in their own generation; the Chat-wide pointer may belong to a
 			// different generation when independent debounce timers race.
-			if task.ChannelContextRevision.Valid || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
+			if len(cs.ProjectBinding) == 0 && (task.ChannelContextRevision.Valid || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir)) {
 				h.Metrics.RecordChatClaimSessionFallbackNeeded()
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
@@ -5618,9 +5648,10 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Capabilities []string `json:"capabilities"`
-		RuntimeID    string   `json:"runtime_id"`
-		DispatchedAt string   `json:"dispatched_at"`
+		ProjectPermitFingerprint string   `json:"project_permit_fingerprint"`
+		Capabilities             []string `json:"capabilities"`
+		RuntimeID                string   `json:"runtime_id"`
+		DispatchedAt             string   `json:"dispatched_at"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -5689,7 +5720,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "previous run's process cleanup is still being checked; task was requeued")
 		return
 	}
-	offered := service.TaskStartCapabilities{
+	offered := service.TaskStartCapabilities{ProjectPermitFingerprint: req.ProjectPermitFingerprint,
 		Supplement:     slices.Contains(req.Capabilities, protocol.DaemonCapabilityTaskSupplementV1),
 		ProcessCleanup: slices.Contains(req.Capabilities, protocol.DaemonCapabilityPiProcessCleanupV1) || slices.Contains(req.Capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1),
 	}
@@ -5702,6 +5733,10 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		task, err = h.TaskService.StartTaskForClaim(r.Context(), claim, offered)
 	}
 	if err != nil {
+		if errors.Is(err, service.ErrChatIsolationRequired) {
+			writeError(w, http.StatusForbidden, "project execution authorization changed")
+			return
+		}
 		slog.Warn("start task failed", "task_id", taskID, "error", err)
 		if errors.Is(err, pgx.ErrNoRows) {
 			status := http.StatusConflict
@@ -5717,6 +5752,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("task started", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	resp := taskToResponse(*task, workspaceID)
+	resp.ProjectPermitFingerprint = offered.ProjectPermitFingerprint
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`
 	}
@@ -5865,10 +5901,11 @@ func (h *Handler) ReportTaskProgress(w http.ResponseWriter, r *http.Request) {
 
 // CompleteTask marks a running task as completed.
 type TaskCompleteRequest struct {
-	PRURL     string `json:"pr_url"`
-	Output    string `json:"output"`
-	SessionID string `json:"session_id"` // Claude session ID for future resumption
-	WorkDir   string `json:"work_dir"`   // working directory used during execution
+	ProjectResumeSHA256 string `json:"project_resume_sha256,omitempty"`
+	PRURL               string `json:"pr_url"`
+	Output              string `json:"output"`
+	SessionID           string `json:"session_id"` // Claude session ID for future resumption
+	WorkDir             string `json:"work_dir"`   // working directory used during execution
 	// DurableWorkDir is the configured project directory that replaces a
 	// disposable task worktree after the daemon confirms the worktree is gone.
 	DurableWorkDir string `json:"durable_work_dir,omitempty"`
@@ -8323,4 +8360,43 @@ func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
 	}
 	t := ts.Time
 	return &t
+}
+
+// ProjectTaskAccess revalidates running work without replaying start side effects.
+func (h *Handler) ProjectTaskAccess(w http.ResponseWriter, r *http.Request) {
+	task, ok := h.requireDaemonTaskAccess(w, r, chi.URLParam(r, "taskId"))
+	if !ok {
+		return
+	}
+	var req protocol.ProjectAccessRequest
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || req.Fingerprint == "" {
+		writeError(w, 400, "invalid project access request")
+		return
+	}
+	if task.Status != "running" || !task.ChatSessionID.Valid || !task.DispatchedAt.Valid || task.ChatSessionID.String() != req.Chat || task.RuntimeID.String() != req.Runtime || task.DispatchedAt.Time.UTC().Format(time.RFC3339Nano) != req.Dispatched {
+		writeError(w, 409, "stale project run")
+		return
+	}
+	if req.Stop {
+		cs, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
+		if err != nil || !cs.ProjectID.Valid {
+			writeError(w, 409, "project unavailable")
+			return
+		}
+		_, err = h.TaskService.CancelTaskWithResult(r.Context(), task.ID, service.CancelTaskOptions{
+			ErrorMessage: "Project execution permission lost. Stop requested.", FailureReason: taskfailure.ReasonRuntimeAccessDenied.String(),
+			ClaimGeneration: &service.ClaimGenerationFence{RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt, Running: true},
+		})
+		if err != nil {
+			writeError(w, 409, "project cancellation unavailable")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"cancelled": true})
+		return
+	}
+	if h.TaskService.VerifyProjectExecution(r.Context(), h.Queries, task, req.Fingerprint) != nil {
+		writeError(w, 403, "project authorization lost")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"allowed": true})
 }

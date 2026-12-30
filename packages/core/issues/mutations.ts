@@ -1072,7 +1072,7 @@ function nextPendingCommentTimestamp(timeline: TimelineCache | undefined): strin
   return new Date(latestMs).toISOString();
 }
 
-export function useCreateComment(issueId: string) {
+export function useCreateComment(issueId: string, sourceSessionId?: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
@@ -1094,6 +1094,7 @@ export function useCreateComment(issueId: string) {
         suppressAgentIds,
         steerTaskIds,
         idempotencyKey,
+        ...(sourceSessionId ? [sourceSessionId] : []),
       ),
     onMutate: (vars) => {
       // Pin a stable Idempotency-Key on the vars object before mutationFn runs
@@ -1335,11 +1336,11 @@ function collectThreadCommentIds(
  * carry the same rows. A failure (including 409, someone else answered
  * first) refetches the timeline so the card shows the accepted answer.
  */
-export function useAnswerCommentQuestion(issueId: string) {
+export function useAnswerCommentQuestion(issueId: string, sourceSessionId?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
-      api.answerCommentQuestion(commentId, answers),
+      api.answerCommentQuestion(commentId, answers, sourceSessionId),
     onSuccess: ({ question, answer }) => {
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });

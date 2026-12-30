@@ -177,3 +177,40 @@ func TestStartTaskBudgetAndMissingClaim(t *testing.T) {
 		t.Fatalf("deadline: %v, calls=%d", err, calls)
 	}
 }
+
+func TestProjectStartConfirmation(t *testing.T) {
+	defer noSleepRetry(t)()
+	task := startTestClaim()
+	task.ProjectPermitFingerprint = strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, ack string
+		status    int
+		ok        bool
+	}{
+		{"current", task.ProjectPermitFingerprint, 200, true},
+		{"legacy", "", 200, false},
+		{"replacement", strings.Repeat("b", 64), 200, false},
+		{"revoked", "", 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("https://daemon.test")
+			calls := 0
+			client.client.Transport = startTaskTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body["project_permit_fingerprint"] != task.ProjectPermitFingerprint {
+					t.Fatal("lost claim fingerprint")
+				}
+				if calls == 1 {
+					return nil, io.ErrUnexpectedEOF
+				}
+				data, _ := json.Marshal(map[string]string{"project_permit_fingerprint": tc.ack})
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
+			})
+			_, err := client.StartTask(t.Context(), task)
+			if (err == nil) != tc.ok || calls != 2 {
+				t.Fatalf("calls %d, error %v", calls, err)
+			}
+		})
+	}
+}
