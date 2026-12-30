@@ -85,6 +85,8 @@ func TestProjectModelParentOnly(t *testing.T) {
 }
 
 func TestProjectProxyConfiguration(t *testing.T) {
+	t.Setenv(proxyCredentialVar, "")
+	os.Unsetenv(proxyCredentialVar)
 	t.Setenv(proxyConfigVar, "")
 	os.Unsetenv(proxyConfigVar)
 	t.Setenv("OPENAI_API_KEY", "official-fixture")
@@ -116,6 +118,8 @@ func TestProjectProxyConfiguration(t *testing.T) {
 }
 
 func TestProjectProxyForwarding(t *testing.T) {
+	t.Setenv(proxyCredentialVar, "")
+	os.Unsetenv(proxyCredentialVar)
 	t.Setenv(proxyConfigVar, "")
 	os.Unsetenv(proxyConfigVar)
 	var redirects atomic.Int32
@@ -183,6 +187,10 @@ func TestProjectProxyForwarding(t *testing.T) {
 }
 
 func TestProjectProxyDisabledOnInvalidHandoff(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	if _, _, err := NewMountedProject(t.Context(), Config{}, nil); err != errProjectModel {
+		t.Fatal("missing official credential did not stop launch")
+	}
 	t.Setenv("OPENAI_API_KEY", "synthetic-official")
 	if _, _, err := NewMountedProject(t.Context(), Config{}, &ProjectModel{}); err != errProjectModel {
 		t.Fatal("disabled proxy did not stop launch")

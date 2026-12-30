@@ -28,41 +28,68 @@ func globalResponsesEndpoint(path string) (string, error) {
 	return readGlobalProvider("/", path, owner)
 }
 
-// Open each component relative to its verified parent. Never reopen the
-// pathname after checking it or follow links to other configuration files.
-func readGlobalProvider(root, path string, owner int) (string, error) {
-	dir, err := os.Open(root)
+func systemdResponsesKey(root string) (string, error) {
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	uid := os.Geteuid()
+	parent := filepath.Dir(dir)
+	if dir != filepath.Clean(dir) || !strings.HasSuffix(dir, ".service") ||
+		(parent != "/run/credentials" && parent != "/run/user/"+strconv.Itoa(uid)+"/credentials") {
+		return "", errProjectModel
+	}
+	data, err := readTrustedModelFile(root, dir+"/multica-project-responses-key", uid, true)
 	if err != nil {
 		return "", errProjectModel
+	}
+	defer clear(data)
+	return strings.TrimSuffix(string(data), "\n"), nil
+}
+
+// Open each component relative to its verified parent. Never reopen the
+// pathname after checking it or follow links to other configuration files.
+func readTrustedModelFile(root, path string, owner int, private bool) ([]byte, error) {
+	dir, err := os.Open(root)
+	if err != nil {
+		return nil, errProjectModel
 	}
 	defer func() { dir.Close() }()
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	for i, name := range parts {
 		if name == "" || name == "." || name == ".." {
-			return "", errProjectModel
+			return nil, errProjectModel
 		}
 		last := i == len(parts)-1
 		flags := unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_RDONLY
 		if !last {
-			flags |= unix.O_DIRECTORY
+			flags |= unix.O_DIRECTORY | unix.O_PATH
 		}
 		fd, err := unix.Openat(int(dir.Fd()), name, flags, 0)
 		if err != nil {
-			return "", errProjectModel
+			return nil, errProjectModel
 		}
 		dir.Close()
 		dir = os.NewFile(uintptr(fd), name)
 		var st unix.Stat_t
 		if unix.Fstat(fd, &st) != nil || (st.Uid != 0 && int(st.Uid) != owner) || st.Mode&0022 != 0 {
-			return "", errProjectModel
+			return nil, errProjectModel
 		}
-		if last && (st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1) {
-			return "", errProjectModel
+		if last && (st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || (private && st.Mode&0077 != 0)) {
+			return nil, errProjectModel
 		}
 	}
-	const maxSize = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(dir, maxSize+1))
+	maxSize := 1 << 20
+	if private {
+		maxSize = 8192
+	}
+	data, err := io.ReadAll(io.LimitReader(dir, int64(maxSize+1)))
 	if err != nil || len(data) > maxSize {
+		return nil, errProjectModel
+	}
+	return data, nil
+}
+
+func readGlobalProvider(root, path string, owner int) (string, error) {
+	data, err := readTrustedModelFile(root, path, owner, false)
+	if err != nil {
 		return "", errProjectModel
 	}
 	// Decode only routing fields. Provider authentication and custom headers

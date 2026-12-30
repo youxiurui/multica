@@ -29,10 +29,11 @@ type projectModel struct {
 var errProjectModel = errors.New("project model unavailable")
 
 const (
-	officialResponses = "https://api.openai.com/v1/responses"
-	proxyConfigVar    = "MULTICA_PROJECT_CODEX_CONFIG"
-	proxyURLVar       = "MULTICA_PROJECT_RESPONSES_URL"
-	proxyKeyVar       = "MULTICA_PROJECT_RESPONSES_KEY"
+	officialResponses  = "https://api.openai.com/v1/responses"
+	proxyConfigVar     = "MULTICA_PROJECT_CODEX_CONFIG"
+	proxyURLVar        = "MULTICA_PROJECT_RESPONSES_URL"
+	proxyKeyVar        = "MULTICA_PROJECT_RESPONSES_KEY"
+	proxyCredentialVar = "MULTICA_PROJECT_RESPONSES_CREDENTIAL"
 )
 
 func projectTransport() http.RoundTripper {
@@ -42,22 +43,23 @@ func projectTransport() http.RoundTripper {
 
 // TakeProjectResponsesProxy runs once at daemon startup, before launching
 // children. Never consult agent settings, task variables or Codex profiles.
-// Leave the URL present so a handoff without a fresh key fails closed.
+// Keep the nonsecret routing and credential selectors across daemon handoff.
 func TakeProjectResponsesProxy() (*ProjectModel, error) {
-	return takeProjectResponsesProxy(globalResponsesEndpoint)
+	return takeProjectResponsesProxy(globalResponsesEndpoint, "/")
 }
 
-func takeProjectResponsesProxy(resolve func(string) (string, error)) (*ProjectModel, error) {
+func takeProjectResponsesProxy(resolve func(string) (string, error), root string) (*ProjectModel, error) {
 	config, hasConfig := os.LookupEnv(proxyConfigVar)
 	endpoint, hasURL := os.LookupEnv(proxyURLVar)
 	key, hasKey := os.LookupEnv(proxyKeyVar)
-	if !hasURL && !hasKey && !hasConfig {
+	source, managed := os.LookupEnv(proxyCredentialVar)
+	if !hasURL && !hasKey && !hasConfig && !managed {
 		return nil, nil
 	}
 	if err := os.Unsetenv(proxyKeyVar); err != nil {
 		return nil, errProjectModel
 	}
-	if !validProjectKey(key) || key == os.Getenv("OPENAI_API_KEY") {
+	if managed && (source != "systemd" || hasKey) {
 		return nil, errProjectModel
 	}
 	if hasConfig {
@@ -76,16 +78,32 @@ func takeProjectResponsesProxy(resolve func(string) (string, error)) (*ProjectMo
 		(path != "v1/responses" && path != "responses") || endpoint != "http://"+ap.String()+"/"+path {
 		return nil, errProjectModel
 	}
+	if managed {
+		key, err = systemdResponsesKey(root)
+		if err != nil {
+			return nil, errProjectModel
+		}
+	}
+	if !validProjectKey(key) || key == os.Getenv("OPENAI_API_KEY") {
+		return nil, errProjectModel
+	}
 	return &projectModel{endpoint: endpoint, key: func() string { return key }, transport: projectTransport()}, nil
+}
+
+func (m *projectModel) available() bool {
+	if m == nil {
+		return validProjectKey(os.Getenv("OPENAI_API_KEY"))
+	}
+	return m.key != nil && m.transport != nil && validProjectKey(m.key())
 }
 
 func (s *codexProjectSession) connectModel(ctx context.Context, cmd *exec.Cmd) error {
 	m := s.model
+	if ctx.Err() != nil || !m.available() {
+		return errProjectModel
+	}
 	if m == nil {
 		m = &projectModel{key: func() string { return os.Getenv("OPENAI_API_KEY") }, transport: projectTransport()}
-	}
-	if ctx.Err() != nil || !validProjectKey(m.key()) {
-		return errProjectModel
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

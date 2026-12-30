@@ -128,9 +128,9 @@ already dispatched process.
 ## Project Responses transport
 
 The daemon normally uses the official Responses API with the parent's
-`OPENAI_API_KEY`. For a trusted local Responses service, have the administrator
-inject one routing setting and the dedicated credential into the foreground
-daemon at every launch.
+`OPENAI_API_KEY`. For a trusted local Responses service, configure one
+route and one dedicated credential source on the device. All project chats
+on that daemon share this setup.
 
 - `MULTICA_PROJECT_RESPONSES_URL` accepts an exact HTTP endpoint on
   `127.0.0.1` with an explicit port and path `/v1/responses` or `/responses`.
@@ -141,9 +141,31 @@ daemon at every launch.
   path requires root ownership. The account path also accepts the daemon
   account as owner. Each component must deny group and other writes.
   Symlinks and multiply linked files are rejected.
-- `MULTICA_PROJECT_RESPONSES_KEY` supplies that service's own bearer credential.
-  Use a protected supervisor environment. Keep it out of task, agent and
-  repository settings. A key matching the official key is rejected.
+
+On Linux with systemd, the administrator can configure the foreground daemon
+unit once. Replace the example source path with the protected file holding
+the existing relay credential. Keep the source outside project directories.
+
+```ini
+[Service]
+Environment=MULTICA_PROJECT_CODEX_CONFIG=/etc/multica/codex/config.toml
+Environment=MULTICA_PROJECT_RESPONSES_CREDENTIAL=systemd
+LoadCredential=multica-project-responses-key:/path/to/protected/relay-key
+```
+
+Systemd supplies `CREDENTIALS_DIRECTORY` for the service. Each daemon process
+reads only `multica-project-responses-key` under the service directory in
+`/run/credentials` or `/run/user/<uid>/credentials`. The credential must be
+a private, singly linked regular file, at most 8192 bytes, containing one
+printable ASCII bearer value without spaces and an optional final LF.
+Restart the unit to pick up a rotated credential. Keep the daemon account
+and any other processes with access to the service credentials trusted.
+
+Alternatively, a protected supervisor can inject `MULTICA_PROJECT_RESPONSES_KEY`
+at each start. This variable is consumed before launching agents, so a
+direct process handoff cannot reuse it. Never combine both sources.
+Keep credentials out of task, agent and repository settings. A key matching
+the official key is rejected.
 
 The global option reads the top-level `model_provider` once at startup.
 The matching `model_providers` table must select `wire_api = "responses"`,
@@ -156,10 +178,10 @@ disables mounted execution. Restart with fresh credentials after a change.
 The service must own its loopback listener for the daemon lifetime. Use an
 isolated network namespace if other local processes could take over the port.
 The service must accept streaming POST requests and return SSE directly.
-Redirects are rejected. The daemon consumes the proxy key before launching
-agents. A restart or handoff needs fresh injection of the pair. A partial or
-invalid configuration disables mounted project execution. Leaving all three
-settings unset on a new launch restores official routing.
+Redirects are rejected. A partial or invalid configuration disables project
+execution. After correcting a missing credential, retry the message in the
+same chat. Leaving both route and credential settings unset on a new launch
+restores official routing.
 
 The configuration applies to every permitted project on that daemon. Use
 separate daemon instances for different trust domains. A task-scoped relay

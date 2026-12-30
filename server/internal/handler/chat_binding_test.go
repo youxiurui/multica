@@ -42,7 +42,7 @@ func TestChatBindingSnapshot(t *testing.T) {
 		}
 	}
 	check(nil)
-	t.Run("retry after first-turn tree rejection and legacy checkpoint rejection", func(t *testing.T) {
+	t.Run("retry after first-turn preflight and legacy checkpoint rejection", func(t *testing.T) {
 		ctx := t.Context()
 		tx, err := testPool.Begin(ctx)
 		if err != nil {
@@ -62,11 +62,14 @@ func TestChatBindingSnapshot(t *testing.T) {
 			}
 		}
 		insert("agent_error.unknown", "project contains linked, mounted or special files", true)
+		insert("agent_error.unknown", "project model unavailable", true)
 		insert("runtime_access_denied", service.ErrChatCheckpoint.Error(), false)
+		insert("agent_error.unknown", "project model unavailable", false)
 		if digest, err := service.ProjectCheckpoint(ctx, q, cs, claim); err != nil || digest != "" {
 			t.Fatalf("first-turn retry: %q %v", digest, err)
 		}
 		insert("agent_error.unknown", "execution failed after launch", true)
+		insert("agent_error.unknown", "project model unavailable", false)
 		insert("runtime_access_denied", service.ErrChatCheckpoint.Error(), false)
 		if _, err := service.ProjectCheckpoint(ctx, q, cs, claim); err != service.ErrChatCheckpoint {
 			t.Fatal("skipped an ambiguous failure", err)
@@ -108,12 +111,32 @@ func TestChatBindingSnapshot(t *testing.T) {
 		if err != nil || got != digest {
 			t.Fatal(err, got)
 		}
+		var failed pgtype.UUID
+		err = tx.QueryRow(ctx, `INSERT INTO agent_task_queue
+			(agent_id,runtime_id,chat_session_id,initiator_user_id,status,failure_reason,error,completed_at)
+			VALUES ($1,$2,$3,$4,'failed','agent_error.unknown','project model unavailable',clock_timestamp())
+			RETURNING id`, cs.AgentID, cs.RuntimeID, cs.ID, cs.CreatorID).Scan(&failed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := service.ProjectCheckpoint(ctx, q, current, claim); err != nil || got != digest {
+			t.Fatal("preflight lost the last checkpoint", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_task_queue SET started_at=now() WHERE id=$1`, failed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.ProjectCheckpoint(ctx, q, current, claim); err != service.ErrChatCheckpoint {
+			t.Fatal("skipped a started turn on an existing thread", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_task_queue SET started_at=NULL WHERE id=$1`, failed); err != nil {
+			t.Fatal(err)
+		}
 		other := claim
 		other.RuntimeID = parseUUID(uuid.NewString())
 		if _, err := service.ProjectCheckpoint(ctx, q, current, other); err == nil {
 			t.Fatal("accepted changed runtime")
 		}
-		_, err = tx.Exec(ctx, `UPDATE agent_task_queue SET result='{}' WHERE chat_session_id=$1`, cs.ID)
+		_, err = tx.Exec(ctx, `UPDATE agent_task_queue SET result='{}' WHERE id=$1`, prior)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -111,7 +111,7 @@ data: {"type":"response.completed","response":{"id":"resp_%[1]d","status":"compl
 	t.Setenv("OPENAI_API_KEY", "synthetic-official-key")
 	resolve, _ := syntheticProvider(t, model.URL+"/v1")
 	t.Setenv(proxyKeyVar, "synthetic-project-key")
-	state.model, err = takeProjectResponsesProxy(resolve)
+	state.model, err = takeProjectResponsesProxy(resolve, "/")
 	if err != nil || state.model == nil {
 		t.Fatal("proxy configuration rejected")
 	}

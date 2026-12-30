@@ -16,7 +16,8 @@ var errMount = errors.New("dedicated project mount unavailable")
 type ProjectModel = projectModel
 
 func NewMountedProject(ctx context.Context, cfg Config, model *ProjectModel) (Backend, func(), error) {
-	if model != nil && (model.key == nil || model.transport == nil) {
+	// Reject missing credentials before acknowledging the task as started.
+	if !model.available() {
 		return nil, nil, errProjectModel
 	}
 	root := cfg.CodexProjectRoot

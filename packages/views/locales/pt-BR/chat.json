@@ -120,6 +120,7 @@
       "codex_semantic_inactivity": "O agente ficou inativo e parou antes de terminar. Tente novamente.",
       "runtime_offline": "O agente está offline no momento, então não conseguiu responder. Tente novamente quando ele voltar a ficar online.",
       "project_checkpoint_unavailable": "Não foi possível retomar a conversa do projeto. Verifique o dispositivo e a pasta originais e tente novamente. O runtime pode continuar privado.",
+      "project_model_unavailable": "O dispositivo não conseguiu se conectar ao modelo do projeto. Verifique as configurações e credenciais do modelo no dispositivo e tente novamente neste chat.",
       "project_tree_rejected": "O agente não pôde iniciar porque o projeto contém links, montagens ou arquivos especiais incompatíveis.",
       "runtime_access_denied": "O runtime privado deste agente não está acessível. Torne o runtime público ou vincule o agente a um runtime acessível.",
       "runtime_recovery": "O agente reiniciou antes de conseguir terminar. Tente novamente.",

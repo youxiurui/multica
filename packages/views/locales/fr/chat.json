@@ -120,6 +120,7 @@
       "codex_semantic_inactivity": "L'agent est resté inactif et s'est arrêté avant de terminer. Veuillez réessayer.",
       "runtime_offline": "L'agent est actuellement hors ligne et n'a donc pas pu répondre. Veuillez réessayer dès son retour en ligne.",
       "project_checkpoint_unavailable": "Impossible de reprendre la discussion du projet. Vérifiez l’appareil et le dossier d’origine, puis réessayez. Le runtime peut rester privé.",
+      "project_model_unavailable": "L’appareil n’a pas pu se connecter au modèle du projet. Vérifiez la configuration et les identifiants du modèle sur cet appareil, puis réessayez dans cette discussion.",
       "project_tree_rejected": "L’agent n’a pas pu démarrer car le projet contient des liens, des montages ou des fichiers spéciaux non pris en charge.",
       "runtime_access_denied": "Le runtime privé de cet agent n'est pas accessible. Rendez le runtime public ou associez l'agent à un runtime accessible.",
       "runtime_recovery": "L'agent a redémarré avant d'avoir pu terminer. Veuillez réessayer.",

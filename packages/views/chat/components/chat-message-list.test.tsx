@@ -1373,6 +1373,13 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
     expect(await screen.findByText(enChat.message_list.failure.project_tree_rejected)).toBeInTheDocument();
   });
 
+  it("directs project model startup failures to the device configuration", async () => {
+    renderFailure("agent_error.unknown", "project model unavailable");
+    expect(
+      await screen.findByText(enChat.message_list.failure.project_model_unavailable),
+    ).toBeInTheDocument();
+  });
+
   it("renders dedicated recovery copy for persisted runtime access denial", async () => {
     renderFailure("runtime_access_denied");
     expect(

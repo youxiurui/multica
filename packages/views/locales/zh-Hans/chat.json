@@ -117,6 +117,7 @@
       "codex_semantic_inactivity": "智能体长时间无响应，已停止。请重试。",
       "runtime_offline": "智能体当前离线，暂时无法回复。等它恢复在线后再试。",
       "project_checkpoint_unavailable": "无法恢复项目对话。请检查原设备和目录后重试，无需公开运行时。",
+      "project_model_unavailable": "执行设备无法连接项目模型。请检查该设备上的模型配置和认证信息，修复后在本对话重试。",
       "project_tree_rejected": "项目目录中有不支持的链接、挂载点或特殊文件，智能体未启动。",
       "runtime_access_denied": "无法访问该智能体的私有运行时。请将该运行时设为公开，或将智能体绑定到可用的运行时。",
       "runtime_recovery": "智能体在完成前重启了。请重试。",
