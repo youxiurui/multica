@@ -33,6 +33,44 @@ func TestProjectTree(t *testing.T) {
 	}
 }
 
+func TestProjectTreeInPlaceMasksOnlyLinkedInstall(t *testing.T) {
+	root := t.TempDir()
+	deps := filepath.Join(root, "node_modules", ".pnpm", "pkg")
+	if err := os.MkdirAll(deps, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(t.TempDir(), "external")
+	if err := os.WriteFile(store, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	s := &codexProjectSession{root: root, mount: []*os.File{dir}, inPlace: true}
+	if err := s.checkTree(root); err != nil || s.maskNodeModules {
+		t.Fatal("ordinary install should remain visible", err)
+	}
+	if err := os.Link(store, filepath.Join(deps, "index.js")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkTree(root); err != nil || !s.maskNodeModules {
+		t.Fatal("shared package store must be hidden", err)
+	}
+	s.inPlace = false
+	if s.checkTree(root) == nil {
+		t.Fatal("signed mount accepted a hard link")
+	}
+	s.inPlace = true
+	if err := os.Link(store, filepath.Join(root, "node_modules-other")); err != nil {
+		t.Fatal(err)
+	}
+	if s.checkTree(root) == nil {
+		t.Fatal("accepted a hard link outside the masked directory")
+	}
+}
+
 func TestDependencyLookupRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -1294,7 +1294,7 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
   // missed every refined reason and fell through to the generic fallback.
   // A user whose skill bundle download stalled was told only "Something went
   // wrong", and the maintainer debugging it had nothing better to go on.
-  function renderFailure(reason: string) {
+  function renderFailure(reason: string, content = 'skill bundle unavailable: skill "x"') {
     return render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -1304,7 +1304,7 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
                 id: "m1",
                 chat_session_id: "s1",
                 role: "assistant",
-                content: "skill bundle unavailable: skill \"x\"",
+                content,
                 task_id: null,
                 created_at: new Date(0).toISOString(),
                 failure_reason: reason,
@@ -1357,6 +1357,20 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
       await screen.findByText(enChat.message_list.failure.local_directory_missing),
     ).toBeInTheDocument();
     expect(screen.queryByText(FALLBACK)).not.toBeInTheDocument();
+  });
+
+  it.each(["runtime_access_denied", "project_not_delivered"])(
+    "does not suggest publishing the runtime for a checkpoint failure (%s)",
+    async (reason) => {
+      renderFailure(reason, "project chat resume binding or checkpoint unavailable");
+      expect(await screen.findByText(enChat.message_list.failure.project_checkpoint_unavailable)).toBeInTheDocument();
+      expect(screen.queryByText(enChat.message_list.failure.runtime_access_denied)).not.toBeInTheDocument();
+    },
+  );
+
+  it("identifies a rejected project tree before launch", async () => {
+    renderFailure("agent_error.unknown", "project contains linked, mounted or special files");
+    expect(await screen.findByText(enChat.message_list.failure.project_tree_rejected)).toBeInTheDocument();
   });
 
   it("renders dedicated recovery copy for persisted runtime access denial", async () => {

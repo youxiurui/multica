@@ -14,6 +14,7 @@ const projectToolCache = "/run/multica-work"
 // A session owns its private home across sequential process launches. Never
 // import a caller-provided CODEX_HOME or attach it to a pooled process.
 type codexProjectSession struct {
+	inPlace, maskNodeModules       bool
 	toolProfile                    string
 	mount                          []*os.File
 	model                          *projectModel

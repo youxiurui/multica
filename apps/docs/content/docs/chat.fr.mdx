@@ -15,6 +15,8 @@ Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre ta
 
 Choisissez un [projet](/projects) et envoyez votre premier message. Par défaut, Codex utilise le dossier local que vous avez associé sur votre appareil. Changer de navigateur conserve cet appareil et ce dossier. Changer ou retirer le projet ouvre un nouveau brouillon et conserve la discussion initiale.
 
+Si le dossier `node_modules` à la racine du projet contient des liens physiques, la discussion exécutée sur place y voit un dossier vide en lecture seule. Les fichiers restent intacts. Les commandes qui dépendent de ces paquets peuvent échouer.
+
 Si le dossier ne peut pas être vérifié, choisissez **Nouvelle discussion sans projet** pour poser une question séparément. La nouvelle discussion ne reprend ni les droits du projet ni le contexte précédent.
 
 La suppression du projet archive définitivement ses discussions. Leur historique reste consultable.

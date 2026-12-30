@@ -119,6 +119,8 @@
       "timeout": "The agent took too long and stopped before finishing. Try again, or break your request into smaller steps.",
       "codex_semantic_inactivity": "The agent went idle and stopped before finishing. Please try again.",
       "runtime_offline": "The agent is offline right now, so it couldn't reply. Please try again once it's back online.",
+      "project_checkpoint_unavailable": "Could not resume the project chat. Check the original device and directory, then retry. The runtime can stay private.",
+      "project_tree_rejected": "The agent could not start because the project contains unsupported links, mounts or special files.",
       "runtime_access_denied": "This agent's private runtime isn't accessible. Make the runtime public, or bind the agent to an accessible runtime.",
       "runtime_recovery": "The agent restarted before it could finish. Please try again.",
       "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",

@@ -18,9 +18,17 @@ func checkProjectTree(root string) error {
 
 func (s *codexProjectSession) checkTree(root string) error {
 	var device uint64
+	deps := filepath.Join(root, "node_modules") + "/"
+	s.maskNodeModules = false
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if s.maskNodeModules && strings.HasPrefix(path, deps) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -32,6 +40,13 @@ func (s *codexProjectSession) checkTree(root string) error {
 		}
 		if path == root {
 			device = uint64(st.Dev)
+		}
+		// pnpm can hard-link packages to a store outside the project.
+		// Hide the entire install in the mount namespace before execution.
+		if s.inPlace && root == s.root && len(s.mount) > 0 && uint64(st.Dev) == device &&
+			info.Mode().IsRegular() && st.Nlink > 1 && strings.HasPrefix(path, deps) {
+			s.maskNodeModules = true
+			return nil
 		}
 		// Only a pinned volume can admit package-manager links. Resolve
 		// the complete chain beneath the volume without following magic links.

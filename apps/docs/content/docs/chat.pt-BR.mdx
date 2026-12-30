@@ -15,6 +15,8 @@ Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando
 
 Selecione um [projeto](/projects) e envie a primeira mensagem. Por padrão, o Codex usa o diretório local que você vinculou no seu dispositivo. Ao continuar em outro navegador, o dispositivo e o diretório permanecem os mesmos. Alterar ou remover o projeto abre um novo rascunho e mantém a conversa original.
 
+Se a pasta `node_modules` na raiz do projeto contiver arquivos com links físicos, o chat executado no diretório original verá essa pasta vazia e somente para leitura. Os arquivos permanecem intactos. Comandos que dependem desses pacotes podem falhar.
+
 Se não for possível verificar a pasta, escolha **Novo chat sem projeto** para fazer uma pergunta separada. O novo chat não herda as permissões do projeto nem o contexto anterior.
 
 Excluir o projeto arquiva suas conversas permanentemente. O histórico continua disponível para leitura.

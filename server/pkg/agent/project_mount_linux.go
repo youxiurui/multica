@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -131,16 +132,60 @@ func OpenProjectMount(root, identity string) (*os.File, error) {
 	return f, nil
 }
 
+var errProjectBubblewrap = errors.New("project chat requires a trusted Bubblewrap executable on the original device")
+
+// Only look beside the already resolved native Codex executable. Neither
+// PATH nor a project-local installation may supply the outer sandbox.
+func projectBubblewrap(root, binary, configured, system string) (string, error) {
+	path := configured
+	if path == "" {
+		path = system
+		if _, err := os.Lstat(system); os.IsNotExist(err) {
+			bin := filepath.Dir(binary)
+			base := filepath.Dir(bin)
+			if !filepath.IsAbs(binary) || filepath.Base(binary) != "codex" || filepath.Base(bin) != "bin" || filepath.Base(filepath.Dir(base)) != "vendor" {
+				return "", errProjectBubblewrap
+			}
+			resources := filepath.Join(base, "codex-resources")
+			path = filepath.Join(resources, "bwrap")
+			// Trust the same installation as the selected native executable.
+			// Refuse writable package directories or a substituted resource.
+			for _, p := range []string{base, bin, binary, resources, path} {
+				var st unix.Stat_t
+				if unix.Lstat(p, &st) != nil || st.Mode&0022 != 0 || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) {
+					return "", errProjectBubblewrap
+				}
+				if p == binary || p == path {
+					if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+						return "", errProjectBubblewrap
+					}
+				} else if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+					return "", errProjectBubblewrap
+				}
+			}
+		}
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errProjectBubblewrap
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || real != path || real == root || strings.HasPrefix(real, root+"/") {
+		return "", errProjectBubblewrap
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || unix.Access(path, unix.X_OK) != nil {
+		return "", errProjectBubblewrap
+	}
+	return path, nil
+}
+
 func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 	if len(cmd.ExtraFiles) != 0 || len(cmd.Env) == 0 || cmd.Dir != s.root || s.mount == nil {
 		return errMount
 	}
-	bwrap := os.Getenv("MULTICA_PROJECT_BWRAP")
-	if bwrap == "" {
-		bwrap = "/usr/bin/bwrap"
-	}
-	if !filepath.IsAbs(bwrap) || filepath.Clean(bwrap) != bwrap {
-		return errMount
+	bwrap, err := projectBubblewrap(s.root, s.binary, os.Getenv("MULTICA_PROJECT_BWRAP"), "/usr/bin/bwrap")
+	if err != nil {
+		return err
 	}
 	args := []string{bwrap, "--die-with-parent", "--new-session", "--unshare-user", "--uid", "65534", "--gid", "65534", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev"}
 	tools, err := projectToolArgs(s.toolProfile)
@@ -172,6 +217,13 @@ func (s *codexProjectSession) mountCommand(cmd *exec.Cmd) error {
 		}
 		args = append(args, flag, strconv.Itoa(3+i), file.Name())
 		cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	}
+	if s.maskNodeModules {
+		deps := filepath.Join(s.root, "node_modules")
+		if info, err := os.Lstat(deps); err != nil || !info.IsDir() {
+			return errMount
+		}
+		args = append(args, "--tmpfs", deps, "--remount-ro", deps)
 	}
 	args = append(args, "--remount-ro", "/", "--chdir", s.root, "--")
 	if s.home != "" {

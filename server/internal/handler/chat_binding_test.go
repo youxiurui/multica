@@ -42,6 +42,36 @@ func TestChatBindingSnapshot(t *testing.T) {
 		}
 	}
 	check(nil)
+	t.Run("retry after first-turn tree rejection and legacy checkpoint rejection", func(t *testing.T) {
+		ctx := t.Context()
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		q := db.New(tx)
+		claim := db.AgentTaskQueue{ID: parseUUID(uuid.NewString()), AgentID: cs.AgentID, RuntimeID: cs.RuntimeID, ChatSessionID: cs.ID, InitiatorUserID: cs.CreatorID}
+		insert := func(reason, message string, started bool) {
+			t.Helper()
+			_, err := tx.Exec(ctx, `INSERT INTO agent_task_queue
+				(agent_id,runtime_id,chat_session_id,initiator_user_id,status,failure_reason,error,started_at,completed_at)
+				VALUES ($1,$2,$3,$4,'failed',$5,$6,CASE WHEN $7 THEN now() END,clock_timestamp())`,
+				cs.AgentID, cs.RuntimeID, cs.ID, cs.CreatorID, reason, message, started)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		insert("agent_error.unknown", "project contains linked, mounted or special files", true)
+		insert("runtime_access_denied", service.ErrChatCheckpoint.Error(), false)
+		if digest, err := service.ProjectCheckpoint(ctx, q, cs, claim); err != nil || digest != "" {
+			t.Fatalf("first-turn retry: %q %v", digest, err)
+		}
+		insert("agent_error.unknown", "execution failed after launch", true)
+		insert("runtime_access_denied", service.ErrChatCheckpoint.Error(), false)
+		if _, err := service.ProjectCheckpoint(ctx, q, cs, claim); err != service.ErrChatCheckpoint {
+			t.Fatal("skipped an ambiguous failure", err)
+		}
+	})
 	t.Run("persisted checkpoint", func(t *testing.T) {
 		ctx := t.Context()
 		tx, err := testPool.Begin(ctx)

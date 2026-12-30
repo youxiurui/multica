@@ -60,6 +60,7 @@ func NewMountedProject(ctx context.Context, cfg Config, model *ProjectModel) (Ba
 		}
 	}
 	s.toolProfile = os.Getenv("MULTICA_PROJECT_TOOLCHAIN")
+	s.inPlace = cfg.ProjectInPlace && cfg.ProjectMountIdentity == ""
 	s.model = model
 	return &codexBackend{cfg: cfg, projectSession: s}, closeSession, nil
 }

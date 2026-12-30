@@ -1873,6 +1873,20 @@ WHERE cs.workspace_id = $1 AND cs.id = $2
           AND child.chat_input_task_id = t.chat_input_task_id))
   AND t.id <> $3 AND t.status IN ('completed','failed','cancelled')
   AND NOT (t.status = 'failed' AND t.started_at IS NULL AND t.session_id IS NULL AND t.failure_reason IS NOT DISTINCT FROM 'project_not_delivered')
+  -- Older daemons acknowledged the first turn before checking the tree.
+  -- Ignore only that exact preflight error and its pre-dispatch rejections,
+  -- and only when no thread or checkpoint was ever recorded.
+  AND NOT ((
+      NOT cs.is_project_main AND cs.session_id IS NULL AND cs.work_dir IS NULL
+      AND t.status = 'failed' AND t.session_id IS NULL AND t.work_dir IS NULL
+      AND t.result IS NULL AND NOT t.session_rollout_missing
+      AND t.agent_id = cs.agent_id AND t.runtime_id = cs.runtime_id
+      AND t.initiator_user_id = cs.creator_id AND t.channel_context_revision IS NULL
+      AND ((t.error = 'project contains linked, mounted or special files'
+            AND t.failure_reason = 'agent_error.unknown')
+        OR (t.error = 'project chat resume binding or checkpoint unavailable'
+            AND t.started_at IS NULL AND t.failure_reason = 'runtime_access_denied'))
+  ) IS TRUE)
 ORDER BY t.completed_at DESC NULLS FIRST, t.created_at DESC, t.id DESC
 LIMIT 1
 `

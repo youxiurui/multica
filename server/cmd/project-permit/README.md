@@ -10,9 +10,11 @@ and trusted host writers. Shared storage cannot prevent a concurrent host
 writer from introducing new hard links after the preflight check.
 
 Update the server and daemon together. The Linux x86-64 execution host
-needs Bubblewrap with file-descriptor bind support (`/usr/bin/bwrap` or
-the trusted absolute path in `MULTICA_PROJECT_BWRAP`), libcap, Codex and
-the parent process's model configuration. The project does not supply
+needs Bubblewrap with file-descriptor bind support, libcap, Codex and
+the parent process's model configuration. The daemon uses the absolute
+path in `MULTICA_PROJECT_BWRAP` when configured. Otherwise it checks
+`/usr/bin/bwrap` and, if absent, the trusted Codex package's
+`vendor/<platform>/codex-resources/bwrap`. The project does not supply
 these settings. The owner can preview visible text files in the project.
 An explicit `MULTICA_CHAT_PREVIEW_ROOTS` mapping takes precedence.
 Outside the project, only individual non-hidden files beneath the project's

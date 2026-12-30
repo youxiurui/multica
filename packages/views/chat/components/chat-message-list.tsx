@@ -1842,6 +1842,8 @@ function FailureBubble({
     codex_semantic_inactivity: t(($) => $.message_list.failure.codex_semantic_inactivity),
     runtime_offline: t(($) => $.message_list.failure.runtime_offline),
     runtime_access_denied: t(($) => $.message_list.failure.runtime_access_denied),
+    project_checkpoint_unavailable: t(($) => $.message_list.failure.project_checkpoint_unavailable),
+    project_tree_rejected: t(($) => $.message_list.failure.project_tree_rejected),
     runtime_access_revoked: t(($) => $.message_list.failure.runtime_access_revoked),
     runtime_recovery: t(($) => $.message_list.failure.runtime_recovery),
     manual: t(($) => $.message_list.failure.manual),
@@ -1865,7 +1867,15 @@ function FailureBubble({
       ($) => $.message_list.failure.runtime_version_unsupported,
     ),
   };
-  const copyKey = resolveFailureReasonKey(reason, chatFailureCopy);
+  // Older servers reported checkpoint rejection as a private runtime denial.
+  const displayReason =
+    (reason === "runtime_access_denied" || reason === "project_not_delivered") &&
+    rawError === "project chat resume binding or checkpoint unavailable"
+      ? "project_checkpoint_unavailable"
+      : reason.startsWith("agent_error") && rawError === "project contains linked, mounted or special files"
+        ? "project_tree_rejected"
+        : reason;
+  const copyKey = resolveFailureReasonKey(displayReason, chatFailureCopy);
   const label =
     (copyKey && chatFailureCopy[copyKey]) ??
     t(($) => $.message_list.failure.fallback);

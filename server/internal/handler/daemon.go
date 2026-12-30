@@ -4428,7 +4428,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			digest, checkpointErr := service.ProjectCheckpoint(r.Context(), h.Queries, cs, *task)
 			if err := checkpointErr; err != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
-					h.failClaimedTaskBeforeLaunch(r.Context(), task, err.Error(), taskfailure.ReasonRuntimeAccessDenied, "project_checkpoint_unavailable", http.StatusForbidden, err.Error())
+					h.failClaimedTaskBeforeLaunch(r.Context(), task, err.Error(), taskfailure.ReasonProjectNotDelivered, "project_checkpoint_unavailable", http.StatusForbidden, err.Error())
 			}
 			resp.ProjectResumeSHA256 = digest
 			resp.PriorSessionID = cs.SessionID.String
