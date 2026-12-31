@@ -3,7 +3,10 @@ import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { Agent } from "@multica/core/types";
+import { I18nProvider } from "@multica/core/i18n/react";
 import { ImageReplyContext } from "../../editor/image-reply";
+import enChat from "../../locales/en/chat.json";
+import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { ChatConversationBody } from "./chat-conversation-body";
 import type { ChatConversation } from "./use-chat-conversation";
 
@@ -73,8 +76,8 @@ vi.mock("./runtime-required-banner", () => ({
 vi.mock("./offline-banner", () => ({
   OfflineBanner: () => <div data-testid="banner-offline" />,
 }));
-vi.mock("./chat-file-approvals", () => ({ ChatFileApprovals: () => null }));
-vi.mock("./chat-origin-issues", () => ({ ChatOriginIssues: () => null }));
+vi.mock("./chat-file-approvals", () => ({ ChatFileApprovals: () => <div data-testid="file-approvals" /> }));
+vi.mock("./chat-origin-issues", () => ({ ChatOriginIssues: () => <div data-testid="origin-issues" /> }));
 vi.mock("../../common/app-requests", () => ({
   ChatAppRequests: ({ sessionId }: { sessionId: string | null }) => (
     <div data-testid="app-requests" data-session-id={sessionId ?? ""} />
@@ -160,16 +163,31 @@ function renderStage(
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ChatConversationBody
-        conversation={conversation}
-        emptyState={<div data-testid="empty-state" />}
-        {...props}
-      />
+      <I18nProvider locale="en" resources={{ en: { chat: enChat } }}>
+        <ChatConversationBody
+          conversation={conversation}
+          emptyState={<div data-testid="empty-state" />}
+          {...props}
+        />
+      </I18nProvider>
     </QueryClientProvider>,
   );
 }
 
 describe("ChatConversationBody", () => {
+  it.each([false, true])("keeps project controls in one bounded chat column (read-only: %s)", (readOnly) => {
+    renderStage(makeConversation(), { inputProjectId: "project", projectAccessDenied: readOnly });
+    const column = screen.getByTestId("origin-issues").parentElement!;
+    const gutter = column.parentElement!;
+    expect(gutter).toHaveClass(...CHAT_GUTTER.split(" "), "max-h-[30%]", "overflow-y-auto");
+    expect(column).toHaveClass(...CHAT_COLUMN.split(" "));
+    expect(column).toContainElement(screen.getByTestId("file-approvals"));
+    expect(column).toContainElement(screen.getByRole(readOnly ? "status" : "textbox"));
+    for (const child of column.children) expect(child.className).not.toMatch(/\bpx-/);
+    expect(gutter).not.toContainElement(screen.getByTestId("chat-input"));
+    expect(gutter).not.toContainElement(screen.getByTestId("app-requests"));
+  });
+
   it("provides ImageReplyContext, annotations, and MUL-11727 queue props to the shared stage", () => {
     captured.imageReplyAgent = null;
     const conv = makeConversation({

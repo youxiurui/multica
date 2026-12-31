@@ -12,6 +12,7 @@ import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/im
 import { ChatAppRequests } from "../../common/app-requests";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
+import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { ProjectPreview, type ProjectAccessDenied } from "./project-preview";
 import { ChatOriginIssues } from "./chat-origin-issues";
 import { ChatFileApprovals } from "./chat-file-approvals";
@@ -423,19 +424,28 @@ export function ChatConversationBody({
           {statusBanner}
         </CollapsibleSlot>
 
-        {inputProjectId && sessionId && (
-          <ProjectPreview
-            key={`preview:${sessionId}`}
-            sessionId={sessionId}
-            offline={rawBanner === "offline"}
-            accessDenied={projectAccessDenied}
-            onLeaveProject={onInputProjectChange && !inputIsProjectUpdating
-              ? () => onInputProjectChange(null)
-              : undefined}
-          />
+        {sessionId && (
+          <div
+            key={`context:${sessionId}`}
+            data-slot="chat-project-context"
+            className={`${CHAT_GUTTER} max-h-[30%] min-h-0 min-w-0 overflow-y-auto`}
+          >
+            <div className={CHAT_COLUMN}>
+              <ChatFileApprovals sessionId={sessionId} />
+              {inputProjectId && (
+                <ProjectPreview
+                  sessionId={sessionId}
+                  offline={rawBanner === "offline"}
+                  accessDenied={projectAccessDenied}
+                  onLeaveProject={onInputProjectChange && !inputIsProjectUpdating
+                    ? () => onInputProjectChange(null)
+                    : undefined}
+                />
+              )}
+              <ChatOriginIssues sessionId={sessionId} />
+            </div>
+          </div>
         )}
-        {sessionId && <ChatFileApprovals key={`files:${sessionId}`} sessionId={sessionId} />}
-        {sessionId && <ChatOriginIssues key={`issues:${sessionId}`} sessionId={sessionId} />}
         <ChatAppRequests sessionId={sessionId} />
 
         {beforeQueueSlot}

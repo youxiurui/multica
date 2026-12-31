@@ -52,7 +52,7 @@ export function ProjectPreview({ sessionId, accessDenied, offline, onLeaveProjec
     </>
   );
   return (
-    <div className="min-w-0 px-3 py-1">
+    <div className="min-w-0 space-y-1.5 py-2">
       {offline && accessDenied !== "offline" && (
         <p role="status" className="text-caption text-warning">{t(($) => $.input.project_files.missing)}</p>
       )}

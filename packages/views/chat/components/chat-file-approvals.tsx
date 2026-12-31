@@ -27,7 +27,7 @@ export function ChatFileApprovals({ sessionId }: { sessionId: string }) {
   });
   if (requests.isError || (!requests.data?.length && !decision.isError)) return null;
   return (
-    <div className="max-h-48 min-w-0 overflow-auto px-3">
+    <div className="min-w-0">
       {decision.isError && <p role="alert">{t(($) => $.file_approval.error)}</p>}
       {requests.data?.map(({ code, approved, detail, expires, runtime, task, state, scope, reusable }) => (
         <section key={code} className="space-y-1 py-2">

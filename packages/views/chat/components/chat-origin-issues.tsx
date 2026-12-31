@@ -9,6 +9,7 @@ import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { IssueAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { CommentInput } from "../../issues/components/comment-input";
+import { descriptionPreview } from "../../issues/components/description-preview";
 import { useT } from "../../i18n";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
@@ -28,14 +29,15 @@ function OriginIssueCard({ issue, sessionId }: { issue: OriginIssue; sessionId: 
   const latest = timeline.findLast((entry) =>
     entry.type === "comment" && entry.actor_type === "agent" && !isDeletedComment(entry) && !entry.question,
   );
+  const preview = latest?.content && descriptionPreview(latest.content);
   const run = tasks.data?.reduce((a, b) => a && a.created_at > b.created_at ? a : b, tasks.data[0]);
   return (
-    <section className="min-w-0 space-y-2">
+    <section className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
       <AppLink className="block truncate text-caption text-muted-foreground hover:underline" href={paths.issueDetail(issueRouteRef(issue))}>
         {issue.identifier} · {issue.title} · {statusLabel(issue.status)}
       </AppLink>
       {run?.status === "failed" && run.error && <p className="line-clamp-3 text-caption text-destructive">{run.error}</p>}
-      {latest?.content && <p className="line-clamp-3 whitespace-pre-wrap break-words text-body">{latest.content}</p>}
+      {preview && <p className="line-clamp-2 text-body">{preview}</p>}
       <IssueAppRequests issueId={issue.id} />
       {timeline.map((entry) => {
         const question = commentQuestion(entry);
@@ -64,7 +66,7 @@ export function ChatOriginIssues({ sessionId }: { sessionId: string }) {
   });
   if (issues.isError || !issues.data?.length) return null;
   return (
-    <div className="max-h-[45dvh] min-w-0 space-y-3 overflow-y-auto px-3 py-2">
+    <div className="min-w-0 space-y-3 py-2">
       {issues.data.map((issue) => <OriginIssueCard key={issue.id} issue={issue} sessionId={sessionId} />)}
     </div>
   );
