@@ -127,10 +127,23 @@ already dispatched process.
 
 ## Project Responses transport
 
-The daemon normally uses the official Responses API with the parent's
-`OPENAI_API_KEY`. For a trusted local Responses service, configure one
-route and one dedicated credential source on the device. All project chats
-on that daemon share this setup.
+With no explicit project route or credential settings, the Linux daemon
+checks the OS account's `~/.codex/config.toml` on startup. A local Responses
+provider with `env_key = "SUB2API_API_KEY"` uses that existing daemon
+environment variable. The top-level `model` supplies the default when the
+agent has no model override. No separate project key is needed. The service
+must already receive the variable at startup. A shell-only export may be
+unavailable to a service. The project process receives a temporary session
+credential and cannot select an environment variable or a routing file.
+
+With no account configuration or a built-in OpenAI provider the daemon
+uses the official Responses API with the parent's `OPENAI_API_KEY`. Unsafe
+files, unsupported custom providers, profiles and missing relay credentials
+disable project execution. The daemon does not consult task-specific
+`HOME` or `CODEX_HOME` values.
+
+To override the default for every project on a daemon, configure one
+route and one dedicated credential source on the device.
 
 - `MULTICA_PROJECT_RESPONSES_URL` accepts an exact HTTP endpoint on
   `127.0.0.1` with an explicit port and path `/v1/responses` or `/responses`.
@@ -167,11 +180,13 @@ direct process handoff cannot reuse it. Never combine both sources.
 Keep credentials out of task, agent and repository settings. A key matching
 the official key is rejected.
 
-The global option reads the top-level `model_provider` once at startup.
+Both account discovery and explicit global routing read the top-level
+`model_provider` once at startup.
 The matching `model_providers` table must select `wire_api = "responses"`,
 with a loopback HTTP `base_url` at the port root or `/v1`. The daemon appends
-`/responses` and applies the same endpoint checks. Profiles, provider keys,
-custom headers, `env_key` lookups and native login files are never imported.
+`/responses` and applies the same endpoint checks. Custom headers, inline
+credentials and native login files are never imported. Explicit routing
+always uses its own credential source and ignores `env_key`.
 A provider requiring OpenAI login or two simultaneous routing settings
 disables mounted execution. Restart with fresh credentials after a change.
 
@@ -180,8 +195,7 @@ isolated network namespace if other local processes could take over the port.
 The service must accept streaming POST requests and return SSE directly.
 Redirects are rejected. A partial or invalid configuration disables project
 execution. After correcting a missing credential, retry the message in the
-same chat. Leaving both route and credential settings unset on a new launch
-restores official routing.
+same chat. Removing all overrides restores account discovery on Linux.
 
 The configuration applies to every permitted project on that daemon. Use
 separate daemon instances for different trust domains. A task-scoped relay

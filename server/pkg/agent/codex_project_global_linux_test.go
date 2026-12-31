@@ -44,6 +44,103 @@ env_key="UNRELATED_TEST_VARIABLE"
 	}, path
 }
 
+func TestGlobalResponsesAccountDefault(t *testing.T) {
+	root := t.TempDir()
+	accountPath, err := accountProviderPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, accountPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{proxyConfigVar, proxyURLVar, proxyKeyVar, proxyCredentialVar} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	t.Setenv("OPENAI_API_KEY", "official-fixture")
+	t.Setenv(globalRelayKeyVar, "relay-fixture")
+	t.Setenv("UNRELATED_TEST_VARIABLE", "unrelated-fixture")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	load := func() (*ProjectModel, error) {
+		return takeProjectResponsesProxy(globalResponsesEndpoint, root)
+	}
+	write := func(contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		if m, err := load(); m != nil || err != errProjectModel {
+			t.Fatal("invalid default silently selected a model")
+		}
+	}
+	if m, err := load(); m != nil || err != nil {
+		t.Fatal("missing global config blocked official routing")
+	}
+	write(`model_provider="openai"`)
+	if m, err := load(); m != nil || err != nil {
+		t.Fatal("built-in provider changed")
+	}
+	const config = `model_provider="local"
+model="fixture-model"
+[model_providers.local]
+base_url="http://127.0.0.1:9001/v1"
+wire_api="responses"
+env_key="SUB2API_API_KEY"
+`
+	write(config)
+	for _, key := range []string{"relay-fixture", "rotated-fixture"} {
+		t.Setenv(globalRelayKeyVar, key)
+		m, err := load()
+		if err != nil || m == nil || m.key() != key || m.endpoint != "http://127.0.0.1:9001/v1/responses" || m.defaultModel != "fixture-model" {
+			t.Fatal("account provider not selected")
+		}
+		if os.Getenv(globalRelayKeyVar) != key {
+			t.Fatal("ordinary Codex lost its credential")
+		}
+	}
+	for _, bad := range []string{"", "official-fixture", "two words"} {
+		t.Setenv(globalRelayKeyVar, bad)
+		reject()
+	}
+	t.Setenv(globalRelayKeyVar, "relay-fixture")
+	for _, bad := range []string{
+		"[", config + "requires_openai_auth=true",
+		"profile='other'\n" + config,
+		strings.Replace(config, globalRelayKeyVar, "UNRELATED_TEST_VARIABLE", 1),
+		strings.Replace(config, globalRelayKeyVar, "OPENAI_API_KEY", 1),
+		strings.Replace(config, "127.0.0.1", "192.0.2.1", 1),
+		strings.Replace(config, "9001/v1", "9001/v1?other", 1),
+	} {
+		write(bad)
+		reject()
+	}
+	write(config)
+	t.Setenv(proxyURLVar, "http://127.0.0.1:9900/responses")
+	reject() // An incomplete explicit handoff cannot take the account key.
+	os.Unsetenv(proxyURLVar)
+	if err := os.Chmod(path, 0666); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	if err := os.Rename(path, path+".original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", path); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	t.Setenv(proxyURLVar, "http://127.0.0.1:9900/responses")
+	t.Setenv(proxyKeyVar, "explicit-fixture")
+	if m, err := load(); err != nil || m == nil || m.key() != "explicit-fixture" || m.endpoint != os.Getenv(proxyURLVar) {
+		t.Fatal("explicit route did not override account settings")
+	}
+}
+
 func TestGlobalResponsesServiceCredential(t *testing.T) {
 	resolve, _ := syntheticProvider(t, "http://127.0.0.1:8999/v1")
 	t.Setenv("OPENAI_API_KEY", "official-fixture")

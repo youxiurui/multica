@@ -17,7 +17,7 @@ Choisissez un [projet](/projects) et envoyez votre premier message. Par défaut,
 
 Si le dossier `node_modules` à la racine du projet contient des liens physiques, la discussion exécutée sur place y voit un dossier vide en lecture seule. Les fichiers restent intacts. Les commandes qui dépendent de ces paquets peuvent échouer.
 
-Si le modèle du projet ne démarre pas, demandez au propriétaire de l’appareil de vérifier les paramètres et les identifiants du modèle dans le démon. Une fois le problème résolu, réessayez dans cette discussion. Sous Linux, le démon peut utiliser les identifiants du relais fournis par systemd à chaque démarrage. Ne partagez aucune clé dans la discussion.
+Sous Linux, les discussions de projet utilisent par défaut les paramètres globaux de Codex du compte du démon pour un relais Responses local configuré avec `SUB2API_API_KEY`. Le démon doit recevoir cette variable au démarrage. Un relais explicitement configuré pour les projets est prioritaire. Si le modèle ne démarre pas, vérifiez ces paramètres et réessayez dans cette discussion. Ne partagez aucune clé dans la discussion.
 
 Si le dossier ne peut pas être vérifié, choisissez **Nouvelle discussion sans projet** pour poser une question séparément. La nouvelle discussion ne reprend ni les droits du projet ni le contexte précédent.
 

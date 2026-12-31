@@ -16,12 +16,20 @@ const systemProviderConfig = "/etc/multica/codex/config.toml"
 
 // Resolve the account through the OS, independently of HOME, CODEX_HOME,
 // the working directory and any per-task configuration layers.
+func accountProviderPath() (string, error) {
+	account, err := user.LookupId(strconv.Itoa(os.Geteuid()))
+	if err != nil || !filepath.IsAbs(account.HomeDir) {
+		return "", errProjectModel
+	}
+	return filepath.Join(account.HomeDir, ".codex", "config.toml"), nil
+}
+
 func globalResponsesEndpoint(path string) (string, error) {
 	owner := 0
 	if path != systemProviderConfig {
 		owner = os.Geteuid()
-		account, err := user.LookupId(strconv.Itoa(owner))
-		if err != nil || !filepath.IsAbs(account.HomeDir) || path != filepath.Join(account.HomeDir, ".codex", "config.toml") {
+		expected, err := accountProviderPath()
+		if err != nil || path != expected {
 			return "", errProjectModel
 		}
 	}
@@ -63,6 +71,9 @@ func readTrustedModelFile(root, path string, owner int, private bool) ([]byte, e
 			flags |= unix.O_DIRECTORY | unix.O_PATH
 		}
 		fd, err := unix.Openat(int(dir.Fd()), name, flags, 0)
+		if err == unix.ENOENT {
+			return nil, os.ErrNotExist
+		}
 		if err != nil {
 			return nil, errProjectModel
 		}
@@ -87,27 +98,60 @@ func readTrustedModelFile(root, path string, owner int, private bool) ([]byte, e
 	return data, nil
 }
 
-func readGlobalProvider(root, path string, owner int) (string, error) {
-	data, err := readTrustedModelFile(root, path, owner, false)
-	if err != nil {
-		return "", errProjectModel
-	}
-	// Decode only routing fields. Provider authentication and custom headers
-	// are never imported or evaluated by the daemon.
-	var cfg struct {
-		Active    string `toml:"model_provider"`
-		Providers map[string]struct {
-			Base   string `toml:"base_url"`
-			Wire   string `toml:"wire_api"`
-			OpenAI bool   `toml:"requires_openai_auth"`
-		} `toml:"model_providers"`
-	}
-	if toml.Unmarshal(data, &cfg) != nil || cfg.Active == "" {
-		return "", errProjectModel
-	}
+type globalModelConfig struct {
+	Model      string `toml:"model"`
+	Profile    string `toml:"profile"`
+	OpenAIBase string `toml:"openai_base_url"`
+	Active     string `toml:"model_provider"`
+	Providers  map[string]struct {
+		Base   string `toml:"base_url"`
+		Wire   string `toml:"wire_api"`
+		OpenAI bool   `toml:"requires_openai_auth"`
+		EnvKey string `toml:"env_key"`
+	} `toml:"model_providers"`
+}
+
+func (cfg globalModelConfig) endpoint() (string, error) {
 	p, ok := cfg.Providers[cfg.Active]
-	if !ok || p.Wire != "responses" || p.OpenAI || p.Base == "" {
+	if cfg.Active == "" || !ok || p.Wire != "responses" || p.OpenAI || p.Base == "" {
 		return "", errProjectModel
 	}
 	return strings.TrimSuffix(p.Base, "/") + "/responses", nil
+}
+
+func readGlobalProvider(root, path string, owner int) (string, error) {
+	data, err := readTrustedModelFile(root, path, owner, false)
+	var cfg globalModelConfig
+	if err != nil || toml.Unmarshal(data, &cfg) != nil {
+		return "", errProjectModel
+	}
+	return cfg.endpoint()
+}
+
+// Only the daemon account's own provider can select this default. Never
+// interpret an arbitrary env_key as permission to fetch an environment value.
+func defaultProjectProvider(root string) (string, string, error) {
+	path, err := accountProviderPath()
+	if err != nil {
+		return "", "", errProjectModel
+	}
+	data, err := readTrustedModelFile(root, path, os.Geteuid(), false)
+	if err == os.ErrNotExist {
+		return "", "", nil
+	}
+	var cfg globalModelConfig
+	if err != nil || toml.Unmarshal(data, &cfg) != nil || cfg.Profile != "" || cfg.OpenAIBase != "" {
+		return "", "", errProjectModel
+	}
+	if cfg.Active == "" || cfg.Active == "openai" {
+		if _, custom := cfg.Providers["openai"]; custom {
+			return "", "", errProjectModel
+		}
+		return "", "", nil
+	}
+	endpoint, err := cfg.endpoint()
+	if err != nil || cfg.Providers[cfg.Active].EnvKey != globalRelayKeyVar {
+		return "", "", errProjectModel
+	}
+	return endpoint, cfg.Model, nil
 }

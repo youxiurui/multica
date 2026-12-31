@@ -17,7 +17,7 @@ Choose a [project](/projects) and send your first message. By default, Codex run
 
 If the top-level `node_modules` contains hard-linked files, in-place chat sees an empty, read-only directory there. Your installed files stay intact. Commands that need those packages may fail.
 
-If the project model fails to initialize, ask the device owner to check the daemon’s model settings and credentials. Once fixed, retry in this chat. A Linux daemon can reuse a relay credential supplied by systemd at each startup. Keep credentials out of chat.
+On Linux, project chats use the daemon account’s global Codex settings by default for a local Responses relay configured with `SUB2API_API_KEY`. The daemon must receive that variable at startup. An explicit project route takes precedence. If the model fails to start, check these settings and retry in this chat. Keep credentials out of chat.
 
 If the directory cannot be verified, choose **New chat without a project** to ask a separate question. The new chat does not inherit project access or the original conversation.
 

@@ -21,15 +21,17 @@ import (
 // Only the parent supplies credentials and transport. The project and task
 // payload cannot configure the upstream or inherit the parent's environment.
 type projectModel struct {
-	endpoint  string
-	key       func() string
-	transport http.RoundTripper
+	defaultModel string
+	endpoint     string
+	key          func() string
+	transport    http.RoundTripper
 }
 
 var errProjectModel = errors.New("project model unavailable")
 
 const (
 	officialResponses  = "https://api.openai.com/v1/responses"
+	globalRelayKeyVar  = "SUB2API_API_KEY"
 	proxyConfigVar     = "MULTICA_PROJECT_CODEX_CONFIG"
 	proxyURLVar        = "MULTICA_PROJECT_RESPONSES_URL"
 	proxyKeyVar        = "MULTICA_PROJECT_RESPONSES_KEY"
@@ -53,8 +55,14 @@ func takeProjectResponsesProxy(resolve func(string) (string, error), root string
 	endpoint, hasURL := os.LookupEnv(proxyURLVar)
 	key, hasKey := os.LookupEnv(proxyKeyVar)
 	source, managed := os.LookupEnv(proxyCredentialVar)
-	if !hasURL && !hasKey && !hasConfig && !managed {
-		return nil, nil
+	var model string
+	automatic := !hasURL && !hasKey && !hasConfig && !managed
+	if automatic {
+		var err error
+		endpoint, model, err = defaultProjectProvider(root)
+		if err != nil || endpoint == "" {
+			return nil, err
+		}
 	}
 	if err := os.Unsetenv(proxyKeyVar); err != nil {
 		return nil, errProjectModel
@@ -78,7 +86,9 @@ func takeProjectResponsesProxy(resolve func(string) (string, error), root string
 		(path != "v1/responses" && path != "responses") || endpoint != "http://"+ap.String()+"/"+path {
 		return nil, errProjectModel
 	}
-	if managed {
+	if automatic {
+		key = os.Getenv(globalRelayKeyVar)
+	} else if managed {
 		key, err = systemdResponsesKey(root)
 		if err != nil {
 			return nil, errProjectModel
@@ -87,7 +97,7 @@ func takeProjectResponsesProxy(resolve func(string) (string, error), root string
 	if !validProjectKey(key) || key == os.Getenv("OPENAI_API_KEY") {
 		return nil, errProjectModel
 	}
-	return &projectModel{endpoint: endpoint, key: func() string { return key }, transport: projectTransport()}, nil
+	return &projectModel{defaultModel: model, endpoint: endpoint, key: func() string { return key }, transport: projectTransport()}, nil
 }
 
 func (m *projectModel) available() bool {

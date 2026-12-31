@@ -24,5 +24,8 @@ func (b *codexBackend) executeProject(ctx context.Context, prompt string, opts E
 	if err := b.projectSession.checkTree(opts.Cwd); err != nil {
 		return nil, err
 	}
+	if m := b.projectSession.model; m != nil && opts.Model == "" {
+		opts.Model = m.defaultModel
+	}
 	return b.executeOnce(ctx, prompt, opts, 1)
 }

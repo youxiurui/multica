@@ -95,7 +95,7 @@ func TestProjectProxyConfiguration(t *testing.T) {
 	t.Setenv(proxyKeyVar, "")
 	os.Unsetenv(proxyURLVar)
 	os.Unsetenv(proxyKeyVar)
-	if m, err := TakeProjectResponsesProxy(); m != nil || err != nil {
+	if m, err := takeProjectResponsesProxy(globalResponsesEndpoint, t.TempDir()); m != nil || err != nil {
 		t.Fatal("ambient settings selected a proxy")
 	}
 	for _, url := range []string{"", "http://localhost:80/responses", "http://127.0.0.1/responses", "https://127.0.0.1:443/v1/responses", "http://127.0.0.1:0/responses", "http://127.0.0.1:65536/responses", "http://127.0.0.1:8080@other/responses", "http://127.0.0.1:80/responses?", "http://127.0.0.1:80/responses#", "http://127.0.0.1:80/%72esponses", "http://127.0.0.1:80/other", "http://192.0.2.1:80/v1/responses"} {
