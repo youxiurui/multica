@@ -3157,6 +3157,84 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 	return items, nil
 }
 
+const listProjectChatIssueContext = `-- name: ListProjectChatIssueContext :many
+SELECT i.id, i.number, i.status, i.priority, left(i.title, 300)::text AS title,
+       left(coalesce(i.description, ''), 4001)::text AS description,
+       coalesce((
+           SELECT jsonb_agg(jsonb_build_object(
+               'author_type', recent.author_type, 'created_at', recent.created_at,
+               'text', CASE WHEN length(recent.content) > 800
+                   THEN left(recent.content, 800) || '...' ELSE recent.content END
+           ) ORDER BY recent.created_at, recent.id)
+           FROM (
+               SELECT c.id, c.author_type, c.created_at, c.content
+               FROM comment c
+               WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+               ORDER BY c.created_at DESC, c.id DESC LIMIT 5
+           ) recent
+       ), '[]'::jsonb)::jsonb AS recent_comments
+FROM issue i
+WHERE i.workspace_id = $1 AND i.project_id = $2
+  AND (i.id = ANY($3::uuid[]) OR i.number = ANY($4::int[]))
+  AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
+              AND m.user_id = $5 AND m.role IN ('owner', 'admin', 'member', 'guest'))
+ORDER BY i.number
+`
+
+type ListProjectChatIssueContextParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ProjectID   pgtype.UUID   `json:"project_id"`
+	IssueIds    []pgtype.UUID `json:"issue_ids"`
+	Numbers     []int32       `json:"numbers"`
+	Viewer      pgtype.UUID   `json:"viewer"`
+}
+
+type ListProjectChatIssueContextRow struct {
+	ID             pgtype.UUID `json:"id"`
+	Number         int32       `json:"number"`
+	Status         string      `json:"status"`
+	Priority       string      `json:"priority"`
+	Title          string      `json:"title"`
+	Description    string      `json:"description"`
+	RecentComments []byte      `json:"recent_comments"`
+}
+
+// The caller supplies the project visible to all run principals. Resolve
+// mentions and their latest comments together so a move cannot mix projects.
+func (q *Queries) ListProjectChatIssueContext(ctx context.Context, arg ListProjectChatIssueContextParams) ([]ListProjectChatIssueContextRow, error) {
+	rows, err := q.db.Query(ctx, listProjectChatIssueContext,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.IssueIds,
+		arg.Numbers,
+		arg.Viewer,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectChatIssueContextRow{}
+	for rows.Next() {
+		var i ListProjectChatIssueContextRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Status,
+			&i.Priority,
+			&i.Title,
+			&i.Description,
+			&i.RecentComments,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentChatMessagesForHandoff = `-- name: ListRecentChatMessagesForHandoff :many
 SELECT m.id, m.role, m.content, m.message_kind, m.created_at
 FROM chat_message m

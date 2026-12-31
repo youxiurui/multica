@@ -4800,6 +4800,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if strings.TrimSpace(resp.ThreadName) == "" && resp.ChatMessage != "" {
 			resp.ThreadName = resp.ChatMessage
 		}
+		// Use only this turn's authenticated member text and the project
+		// already checked by chatRunProjectID for all run principals.
+		if len(cs.ProjectBinding) > 0 && !cs.IsProjectMain && cs.CreatorID == task.InitiatorUserID &&
+			resp.ChatChannelType == "" && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
+			resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" {
+			refs, err := h.projectChatIssueContext(r.Context(), cs, chatProjectID, *resp.ChatSkillMessage)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, err, "project chat issue references", uuidToString(cs.ID))
+			}
+			resp.ChatMessage = refs + resp.ChatMessage
+		}
 	}
 
 	// Autopilot run_only task: resolve workspace from autopilot_run →

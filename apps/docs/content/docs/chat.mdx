@@ -11,9 +11,11 @@ Chat fits work that hasn't become a clear issue yet: sorting out ideas, checking
 
 Chat is a one-to-one conversation between you and an [agent](/agents), off the [issue](/issues) board. The whole conversation is **fully private**: nobody else in the [workspace](/workspaces), admins included, can see it.
 
-A chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
+A chat is **not bound to any issue**. The agent isn't watching your board, receives issue details only when you reference them or ask for them, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
 
 Choose a [project](/projects) and send your first message. By default, Codex runs in the local directory you linked on your own device. Returning from another browser keeps the same device and directory. Changing or removing the project starts a fresh draft and preserves the original conversation.
+
+In a private project chat, select an issue or type its identifier in a message. For each turn, the agent can read up to three visible issues in that project, including status, priority, description and the five latest comments per issue. Long text may be truncated. Mention the issue again to refresh the details. This grants no permission to change it.
 
 If the top-level `node_modules` contains hard-linked files, in-place chat sees an empty, read-only directory there. Your installed files stay intact. Commands that need those packages may fail.
 

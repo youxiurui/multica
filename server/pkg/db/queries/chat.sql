@@ -2066,6 +2066,31 @@ WHERE workspace_id = $1
 ORDER BY created_at ASC
 LIMIT 1;
 
+-- name: ListProjectChatIssueContext :many
+-- The caller supplies the project visible to all run principals. Resolve
+-- mentions and their latest comments together so a move cannot mix projects.
+SELECT i.id, i.number, i.status, i.priority, left(i.title, 300)::text AS title,
+       left(coalesce(i.description, ''), 4001)::text AS description,
+       coalesce((
+           SELECT jsonb_agg(jsonb_build_object(
+               'author_type', recent.author_type, 'created_at', recent.created_at,
+               'text', CASE WHEN length(recent.content) > 800
+                   THEN left(recent.content, 800) || '...' ELSE recent.content END
+           ) ORDER BY recent.created_at, recent.id)
+           FROM (
+               SELECT c.id, c.author_type, c.created_at, c.content
+               FROM comment c
+               WHERE c.workspace_id = i.workspace_id AND c.issue_id = i.id
+               ORDER BY c.created_at DESC, c.id DESC LIMIT 5
+           ) recent
+       ), '[]'::jsonb)::jsonb AS recent_comments
+FROM issue i
+WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id
+  AND (i.id = ANY(@issue_ids::uuid[]) OR i.number = ANY(@numbers::int[]))
+  AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = i.workspace_id
+              AND m.user_id = @viewer AND m.role IN ('owner', 'admin', 'member', 'guest'))
+ORDER BY i.number;
+
 -- name: ListChatOriginIssues :many
 SELECT i.id, i.title, i.number, i.status, i.project_id
 FROM agent_task_queue t

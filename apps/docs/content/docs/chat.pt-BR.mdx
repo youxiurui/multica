@@ -11,9 +11,11 @@ O Chat combina com trabalhos que ainda não viraram uma tarefa clara: organizar 
 
 O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
 
-Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
+Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, recebe os detalhes das tarefas que você menciona ou pede para consultar e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
 
 Selecione um [projeto](/projects) e envie a primeira mensagem. Por padrão, o Codex usa o diretório local que você vinculou no seu dispositivo. Ao continuar em outro navegador, o dispositivo e o diretório permanecem os mesmos. Alterar ou remover o projeto abre um novo rascunho e mantém a conversa original.
+
+Em um chat privado do projeto, selecione uma tarefa ou digite seu identificador. A cada turno, o agente pode ler até três tarefas visíveis do projeto, incluindo status, prioridade, descrição e os cinco comentários mais recentes de cada tarefa. Textos longos podem ser truncados. Mencione a tarefa novamente para atualizar os dados. A menção não concede permissão de edição.
 
 Se a pasta `node_modules` na raiz do projeto contiver arquivos com links físicos, o chat executado no diretório original verá essa pasta vazia e somente para leitura. Os arquivos permanecem intactos. Comandos que dependem desses pacotes podem falhar.
 
